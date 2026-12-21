@@ -23,9 +23,12 @@ pub enum Choice {
     /// Keep the Docker provider that is already installed.
     UseExisting,
     /// Portside's own open-source engine (Lima on macOS, WSL2 on Windows).
+    /// Not offered until `BUILT_IN_AVAILABLE` is true.
     BuiltIn,
     OrbStack,
     DockerDesktop,
+    /// Free and open source on macOS and Windows.
+    RancherDesktop,
     /// docker-ce from the system package manager.
     DockerEngine,
 }
@@ -37,6 +40,8 @@ pub struct EngineOption {
     pub label: String,
     /// One line shown under the option, e.g. a licence cost.
     pub note: String,
+    /// The maker's own download page, opened in the browser.
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -46,6 +51,10 @@ pub struct Recommendation {
     pub label: String,
     /// One plain-English line saying why.
     pub reason: String,
+    /// Setup note for the recommended choice.
+    pub note: String,
+    /// Download page for the recommended choice, when it needs installing.
+    pub url: Option<String>,
     /// The other sensible options on this OS, recommended one excluded.
     pub alternatives: Vec<EngineOption>,
     pub warnings: Vec<String>,
@@ -67,6 +76,8 @@ pub struct Inputs {
 }
 
 const LOW_RAM_GB: u64 = 8;
+/// Flip when Portside's own engine ships.
+pub const BUILT_IN_AVAILABLE: bool = false;
 /// Detected names that are not Docker providers on their own.
 const NOT_PROVIDERS: &[&str] = &["WSL"];
 
@@ -76,7 +87,18 @@ fn label(choice: Choice) -> &'static str {
         Choice::BuiltIn => "Built-in engine",
         Choice::OrbStack => "OrbStack",
         Choice::DockerDesktop => "Docker Desktop",
+        Choice::RancherDesktop => "Rancher Desktop",
         Choice::DockerEngine => "Docker Engine (docker-ce)",
+    }
+}
+
+fn url(choice: Choice) -> Option<&'static str> {
+    match choice {
+        Choice::OrbStack => Some("https://orbstack.dev/download"),
+        Choice::DockerDesktop => Some("https://www.docker.com/products/docker-desktop/"),
+        Choice::RancherDesktop => Some("https://rancherdesktop.io/"),
+        Choice::DockerEngine => Some("https://docs.docker.com/engine/install/"),
+        Choice::UseExisting | Choice::BuiltIn => None,
     }
 }
 
@@ -88,6 +110,9 @@ fn note(choice: Choice) -> &'static str {
         Choice::DockerDesktop => {
             "Free for personal use and small businesses (under 250 staff and US$10M revenue)."
         }
+        Choice::RancherDesktop => {
+            "Free and open source for any use. During its setup, choose the \"dockerd (moby)\" engine."
+        }
         Choice::DockerEngine => "Open source. Installed with your system package manager.",
     }
 }
@@ -95,8 +120,17 @@ fn note(choice: Choice) -> &'static str {
 /// Options that make sense on each OS, in display order.
 fn options_for(os: &str) -> &'static [Choice] {
     match os {
-        "macos" => &[Choice::BuiltIn, Choice::OrbStack, Choice::DockerDesktop],
-        "windows" => &[Choice::BuiltIn, Choice::DockerDesktop],
+        "macos" => &[
+            Choice::BuiltIn,
+            Choice::OrbStack,
+            Choice::RancherDesktop,
+            Choice::DockerDesktop,
+        ],
+        "windows" => &[
+            Choice::BuiltIn,
+            Choice::DockerDesktop,
+            Choice::RancherDesktop,
+        ],
         // Docker Desktop for Linux is not usable with DDEV, so it is hidden.
         _ => &[Choice::DockerEngine],
     }
@@ -107,6 +141,7 @@ fn as_choice(provider: &str) -> Option<Choice> {
     match provider {
         "OrbStack" => Some(Choice::OrbStack),
         "Docker Desktop" => Some(Choice::DockerDesktop),
+        "Rancher Desktop" => Some(Choice::RancherDesktop),
         "Docker Engine" => Some(Choice::DockerEngine),
         _ => None,
     }
@@ -154,14 +189,22 @@ pub fn recommend(input: &Inputs) -> Recommendation {
                 Choice::OrbStack,
                 "OrbStack is the fastest engine on macOS and free for personal use.".to_string(),
             ),
-            ("macos", _) => (
+            ("macos", _) | ("windows", _) if BUILT_IN_AVAILABLE => (
                 Choice::BuiltIn,
-                "The built-in engine is free for work use, with no licence to buy.".to_string(),
+                "The built-in engine is free for any use, with no licence to buy.".to_string(),
+            ),
+            ("macos", _) => (
+                Choice::RancherDesktop,
+                "Rancher Desktop is free and open source for any use, including work.".to_string(),
+            ),
+            ("windows", Usage::Personal) => (
+                Choice::DockerDesktop,
+                "Docker Desktop is the easiest setup on Windows and free for personal use."
+                    .to_string(),
             ),
             ("windows", _) => (
-                Choice::BuiltIn,
-                "The built-in engine runs Docker inside WSL2, which is DDEV's recommended Windows setup."
-                    .to_string(),
+                Choice::RancherDesktop,
+                "Rancher Desktop is free and open source for any use, including work.".to_string(),
             ),
             _ => (
                 Choice::DockerEngine,
@@ -176,10 +219,12 @@ pub fn recommend(input: &Inputs) -> Recommendation {
         .iter()
         .copied()
         .filter(|c| *c != choice && !installed.contains(c))
+        .filter(|c| *c != Choice::BuiltIn || BUILT_IN_AVAILABLE)
         .map(|c| EngineOption {
             choice: c,
             label: label(c).to_string(),
             note: note(c).to_string(),
+            url: url(c).map(str::to_string),
         })
         .collect();
 
@@ -187,6 +232,8 @@ pub fn recommend(input: &Inputs) -> Recommendation {
         choice,
         label: label(choice).to_string(),
         reason,
+        note: note(choice).to_string(),
+        url: url(choice).map(str::to_string),
         alternatives,
         warnings,
     }
@@ -270,7 +317,7 @@ mod tests {
     fn wsl_alone_is_not_a_provider() {
         let mut i = input("windows");
         i.providers = vec!["WSL".into()];
-        assert_eq!(recommend(&i).choice, Choice::BuiltIn);
+        assert_eq!(recommend(&i).choice, Choice::RancherDesktop);
     }
 
     #[test]
@@ -279,9 +326,38 @@ mod tests {
         i.usage = Usage::Personal;
         assert_eq!(recommend(&i).choice, Choice::OrbStack);
         i.usage = Usage::Work;
-        assert_eq!(recommend(&i).choice, Choice::BuiltIn);
+        assert_eq!(recommend(&i).choice, Choice::RancherDesktop);
         i.usage = Usage::Unknown;
-        assert_eq!(recommend(&i).choice, Choice::BuiltIn);
+        assert_eq!(recommend(&i).choice, Choice::RancherDesktop);
+    }
+
+    #[test]
+    fn windows_depends_on_usage() {
+        let mut i = input("windows");
+        i.usage = Usage::Personal;
+        assert_eq!(recommend(&i).choice, Choice::DockerDesktop);
+        i.usage = Usage::Work;
+        assert_eq!(recommend(&i).choice, Choice::RancherDesktop);
+    }
+
+    #[test]
+    fn built_in_hidden_until_available_and_every_install_has_a_link() {
+        for os in ["macos", "windows", "linux"] {
+            for usage in [Usage::Personal, Usage::Work, Usage::Unknown] {
+                let mut i = input(os);
+                i.usage = usage;
+                let r = recommend(&i);
+                assert_ne!(r.choice, Choice::BuiltIn);
+                assert!(
+                    r.url.is_some(),
+                    "{os}: recommendation needs a download link"
+                );
+                assert!(r
+                    .alternatives
+                    .iter()
+                    .all(|a| a.choice != Choice::BuiltIn && a.url.is_some()));
+            }
+        }
     }
 
     #[test]
@@ -298,7 +374,7 @@ mod tests {
     fn alternatives_exclude_the_recommendation() {
         let r = recommend(&input("macos"));
         assert!(r.alternatives.iter().all(|a| a.choice != r.choice));
-        assert_eq!(r.alternatives.len(), 2);
+        assert_eq!(r.alternatives.len(), 2, "OrbStack and Docker Desktop");
     }
 
     #[test]
@@ -316,7 +392,7 @@ mod tests {
         assert_eq!(
             r.alternatives.len(),
             2,
-            "built-in and Docker Desktop remain"
+            "Rancher Desktop and Docker Desktop remain"
         );
     }
 

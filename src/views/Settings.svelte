@@ -127,6 +127,12 @@
   <PacksSection onToggled={onPacksChanged} />
 
   <section class="card pad">
+    <h2>Setup</h2>
+    <p class="muted">Go through first-run setup again: essentials, sites folder and platforms.</p>
+    <p><button class="btn" onclick={() => update({ onboarded: false })}>Run setup again</button></p>
+  </section>
+
+  <section class="card pad">
     <h2>Updates</h2>
     <label class="check">
       <input type="checkbox" checked={settings.checkUpdatesOnLaunch} onchange={(e) => update({ checkUpdatesOnLaunch: e.currentTarget.checked }, e.currentTarget)} />

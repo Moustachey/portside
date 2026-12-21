@@ -9,6 +9,7 @@
   import { checkForUpdate, installUpdate } from "./lib/updater";
   import Sites from "./views/Sites.svelte";
   import Health from "./views/Health.svelte";
+  import Setup from "./views/Setup.svelte";
   import SettingsView from "./views/Settings.svelte";
 
   type View = "sites" | "health" | "settings";
@@ -24,6 +25,7 @@
   let updateProgress = $state<number | null>(null);
   let checks = $state<Check[]>([]);
   let adminLinks = $state<Record<string, string>>({});
+  let startCreating = $state(false);
 
   /** Packs add starters and admin links, so reload both when they change. */
   async function packsChanged() {
@@ -153,6 +155,21 @@
   ];
 </script>
 
+{#if settings && info && !settings.onboarded}
+  <Setup
+    {settings}
+    os={info.os}
+    trayAvailable={info.trayAvailable}
+    onDone={(saved, createSite) => {
+      onSettingsChange(saved);
+      packsChanged();
+      refresh();
+      runChecks(true);
+      view = "sites";
+      startCreating = createSite;
+    }}
+  />
+{:else}
 <div class="shell">
   <nav class="sidebar" aria-label="Main">
     <div class="brand">Portside</div>
@@ -190,6 +207,7 @@
         onError={showError}
         {adminLinks}
         onPacksChanged={packsChanged}
+        bind:creating={startCreating}
       />
     {:else if view === "health"}
       <Health {checks} onRecheck={() => runChecks(true)} />
@@ -205,6 +223,7 @@
     </div>
   {/if}
 </div>
+{/if}
 
 <style>
   .shell {

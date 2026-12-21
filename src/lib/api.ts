@@ -12,6 +12,7 @@ export interface Settings {
   ddevPath: string | null;
   checkUpdatesOnLaunch: boolean;
   prereleaseUpdates: boolean;
+  onboarded: boolean;
   sitesFolder: string | null;
   enabledPacks: string[];
 }
@@ -61,18 +62,21 @@ export interface EngineStatus {
 }
 
 export type Usage = "personal" | "work" | "unknown";
-export type EngineChoice = "use-existing" | "built-in" | "orb-stack" | "docker-desktop" | "docker-engine";
+export type EngineChoice = "use-existing" | "built-in" | "orb-stack" | "docker-desktop" | "rancher-desktop" | "docker-engine";
 
 export interface EngineOption {
   choice: EngineChoice;
   label: string;
   note: string;
+  url: string | null;
 }
 
 export interface Recommendation {
   choice: EngineChoice;
   label: string;
   reason: string;
+  note: string;
+  url: string | null;
   alternatives: EngineOption[];
   warnings: string[];
 }
@@ -88,6 +92,8 @@ export interface PackManifest {
   stacks: string[];
   permissions: string[];
   ddevAddons: string[];
+  starters: { id: string; label: string; description: string }[];
+  adminLinks: Record<string, string>;
 }
 
 export interface PackEntry {

@@ -14,7 +14,8 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Packs: optional features, all off by default
 - [x] Automatic updates from GitHub Releases
 - [x] Install or repair DDEV for you (official release, checksum-verified, no password or terminal)
-- [ ] First-run setup that also sets up HTTPS certificates and a container engine for you
+- [x] First-run setup: essentials (DDEV, container engine, HTTPS), sites folder and platforms, every step skippable
+- [ ] Install a container engine for you (today: one-click download of the recommended one)
 - [ ] Trust HTTPS on macOS and Linux without a terminal
 - [x] Live site logs (web server, PHP and database) with search
 - [ ] Built-in mail inbox (Mailpit)

@@ -8,6 +8,7 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 
 - Create a site in one click: PHP or static HTML, or a starter from a Pack (for example Laravel or WordPress).
 - Add a folder you already have as a site.
+- Friendly first-run setup that checks and sets up what you need, with every step skippable.
 - Lists your existing DDEV projects with live status.
 - Start, stop, restart a site; start all / stop all / power off DDEV.
 - Open the site and Mailpit in **your default browser** (any browser), plus the admin area where a Pack adds one.

@@ -19,6 +19,7 @@
     onError,
     adminLinks,
     onPacksChanged,
+    creating = $bindable(false),
   }: {
     projects: Project[];
     engine: EngineStatus | null;
@@ -29,9 +30,9 @@
     onError: (msg: string) => void;
     adminLinks: Record<string, string>;
     onPacksChanged: () => void;
+    creating?: boolean;
   } = $props();
 
-  let creating = $state(false);
   let newLogin = $state<{ site: string; login: SiteLogin } | null>(null);
   let copied = $state(false);
 

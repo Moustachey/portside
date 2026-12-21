@@ -130,7 +130,7 @@ async fn check_ddev(bin: Option<PathBuf>) -> Check {
                 "ddev",
                 title,
                 Level::Ok,
-                format!("DDEV {version} is installed{source}."),
+                format!("DDEV {version} is ready{source}."),
             )
         }
         Err(e) => Check::new("ddev", title, Level::Problem, e.to_string())
