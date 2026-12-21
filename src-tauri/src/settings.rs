@@ -44,6 +44,8 @@ pub struct Settings {
     pub check_updates_on_launch: bool,
     /// Receive pre-release (beta/alpha) builds.
     pub prerelease_updates: bool,
+    /// Ids of Packs the person has switched on. Empty by default.
+    pub enabled_packs: Vec<String>,
 }
 
 impl Default for Settings {
@@ -56,6 +58,7 @@ impl Default for Settings {
             ddev_path: None,
             check_updates_on_launch: true,
             prerelease_updates: false,
+            enabled_packs: Vec::new(),
         }
     }
 }

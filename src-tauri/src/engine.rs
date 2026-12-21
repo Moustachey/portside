@@ -84,7 +84,7 @@ fn summarise_docker_error(stderr: &str) -> String {
     }
 }
 
-fn installed_providers() -> Vec<String> {
+pub fn installed_providers() -> Vec<String> {
     let mut found = Vec::new();
 
     #[cfg(target_os = "macos")]

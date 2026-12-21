@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "hello",
+  "name": "Hello Pack",
+  "version": "0.1.0",
+  "description": "A sample Pack that does nothing. It shows how Packs are listed, switched on and checked.",
+  "author": "Portside",
+  "homepage": "https://github.com/Moustachey/portside/tree/main/packs/hello",
+  "stacks": ["any"],
+  "permissions": [],
+  "ddevAddons": []
+}

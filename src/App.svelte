@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import type { Update } from "@tauri-apps/plugin-updater";
-  import { api, errorMessage, type Action, type Project, type Settings } from "./lib/api";
+  import { api, errorMessage, type Action, type AppInfo, type EngineStatus, type Project, type Settings } from "./lib/api";
   import { applyTheme } from "./lib/theme";
   import { jobs } from "./lib/jobs.svelte";
   import { checkForUpdate, installUpdate } from "./lib/updater";
@@ -13,7 +13,8 @@
   type View = "sites" | "status" | "settings";
   let view = $state<View>("sites");
   let settings = $state<Settings | null>(null);
-  let os = $state("");
+  let info = $state<AppInfo | null>(null);
+  let engine = $state<EngineStatus | null>(null);
   let projects = $state<Project[]>([]);
   let loading = $state(false);
   let problem = $state<string | null>(null);
@@ -24,7 +25,10 @@
   async function refresh() {
     loading = true;
     try {
-      projects = await api.listProjects();
+      // DDEV reports "no projects" when Docker is down, so check the engine too.
+      const [list, eng] = await Promise.all([api.listProjects(), api.engineStatus()]);
+      projects = list;
+      engine = eng;
       problem = null;
     } catch (e) {
       problem = errorMessage(e);
@@ -78,9 +82,9 @@
     const unlisten: (() => void)[] = [];
 
     (async () => {
-      const [s, info] = await Promise.all([api.getSettings(), api.appInfo()]);
+      const [s, appInfo] = await Promise.all([api.getSettings(), api.appInfo()]);
       onSettingsChange(s);
-      os = info.os;
+      info = appInfo;
       await jobs.listen();
       jobs.whenFinished((job) => {
         refresh();
@@ -136,11 +140,11 @@
 
   <main class="content">
     {#if view === "sites"}
-      <Sites {projects} {loading} {problem} onRefresh={refresh} onGlobalAction={globalAction} onError={showError} />
+      <Sites {projects} {engine} {loading} {problem} onRefresh={refresh} onGlobalAction={globalAction} onError={showError} />
     {:else if view === "status"}
       <Status />
-    {:else if settings}
-      <SettingsView {settings} {os} onChange={onSettingsChange} onCheckUpdates={() => checkUpdates(true)} />
+    {:else if settings && info}
+      <SettingsView {settings} {info} onChange={onSettingsChange} onCheckUpdates={() => checkUpdates(true)} />
     {/if}
   </main>
 

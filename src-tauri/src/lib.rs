@@ -1,11 +1,13 @@
-//! Portside — an elegant, cross-platform desktop app for DDEV.
+//! Portside: an elegant, cross-platform desktop app for DDEV.
 
 mod commands;
 mod ddev;
 mod engine;
 mod error;
+mod packs;
 mod paths;
 mod process;
+mod recommend;
 mod settings;
 mod shell;
 
@@ -29,7 +31,12 @@ pub fn run() {
             let handle = app.handle();
             let settings = settings::load(handle);
             app.manage(SettingsState(Mutex::new(settings.clone())));
-            shell::build_tray(handle)?;
+            // A missing tray (e.g. a Linux desktop without tray support) must
+            // never stop Portside starting: fall back to a normal window.
+            if let Err(e) = shell::build_tray(handle) {
+                log::warn!("Tray icon unavailable: {e}");
+                eprintln!("Portside: tray icon unavailable ({e}); continuing without it.");
+            }
             shell::apply_visibility(handle, &settings);
             Ok(())
         })
@@ -46,6 +53,10 @@ pub fn run() {
             commands::import_settings,
             commands::ddev_info,
             commands::engine_status,
+            commands::engine_recommendation,
+            commands::list_packs,
+            commands::set_pack_enabled,
+            commands::open_packs_folder,
             commands::list_projects,
             commands::run_action,
             commands::command_preview,

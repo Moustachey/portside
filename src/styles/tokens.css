@@ -42,7 +42,7 @@
   --ps-accent-soft: #dce9f6;
   --ps-focus: #2f7fd1;
 
-  /* Status colours — always paired with an icon/text, never colour alone */
+  /* Status colours: always paired with an icon/text, never colour alone */
   --ps-running: #1f8a4c;
   --ps-stopped: #6b7480;
   --ps-paused: #a46a00;

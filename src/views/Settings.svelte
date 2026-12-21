@@ -1,21 +1,23 @@
 <script lang="ts">
   import { save, open } from "@tauri-apps/plugin-dialog";
-  import { api, errorMessage, type Settings } from "../lib/api";
+  import { api, errorMessage, type AppInfo, type Settings } from "../lib/api";
+  import PacksSection from "../components/PacksSection.svelte";
 
   let {
     settings,
-    os,
+    info,
     onChange,
     onCheckUpdates,
   }: {
     settings: Settings;
-    os: string;
+    info: AppInfo;
     onChange: (s: Settings) => void;
     onCheckUpdates: () => void;
   } = $props();
 
   let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
-  const isMac = $derived(os === "macos");
+  const isMac = $derived(info.os === "macos");
+  const trayOk = $derived(info.trayAvailable);
   const trayLabel = $derived(isMac ? "Show Portside in the menu bar" : "Show Portside in the system tray");
   const taskbarLabel = $derived(isMac ? "Show Portside in the Dock" : "Show Portside in the taskbar");
 
@@ -80,23 +82,27 @@
   <section class="card pad">
     <h2>Where Portside appears</h2>
     <label class="check">
-      <input type="checkbox" checked={settings.showTrayIcon} onchange={(e) => update({ showTrayIcon: e.currentTarget.checked }, e.currentTarget)} />
+      <input type="checkbox" checked={settings.showTrayIcon && trayOk} disabled={!trayOk} onchange={(e) => update({ showTrayIcon: e.currentTarget.checked }, e.currentTarget)} />
       {trayLabel}
     </label>
     <label class="check">
-      <input type="checkbox" checked={settings.showInTaskbar} onchange={(e) => update({ showInTaskbar: e.currentTarget.checked }, e.currentTarget)} />
+      <input type="checkbox" checked={settings.showInTaskbar || !trayOk} disabled={!trayOk} onchange={(e) => update({ showInTaskbar: e.currentTarget.checked }, e.currentTarget)} />
       {taskbarLabel}
     </label>
-    <p class="hint muted">At least one of these stays on, so you can always get back to Portside.</p>
+    {#if !trayOk}
+      <p class="hint muted">This desktop doesn't support {isMac ? "menu bar" : "tray"} icons, so Portside stays in the taskbar.</p>
+    {:else}
+      <p class="hint muted">At least one of these stays on, so you can always get back to Portside.</p>
+    {/if}
 
     <fieldset>
       <legend class="muted">When I close the window</legend>
       <label class="radio">
-        <input type="radio" name="close" checked={settings.closeBehaviour === "keep-running" && settings.showTrayIcon} disabled={!settings.showTrayIcon} onchange={() => update({ closeBehaviour: "keep-running" })} />
+        <input type="radio" name="close" checked={settings.closeBehaviour === "keep-running" && settings.showTrayIcon && trayOk} disabled={!settings.showTrayIcon || !trayOk} onchange={() => update({ closeBehaviour: "keep-running" })} />
         Keep running in the {isMac ? "menu bar" : "tray"}
       </label>
       <label class="radio">
-        <input type="radio" name="close" checked={settings.closeBehaviour === "quit" || !settings.showTrayIcon} onchange={() => update({ closeBehaviour: "quit" })} />
+        <input type="radio" name="close" checked={settings.closeBehaviour === "quit" || !settings.showTrayIcon || !trayOk} onchange={() => update({ closeBehaviour: "quit" })} />
         Quit Portside
       </label>
     </fieldset>
@@ -115,6 +121,8 @@
       />
     </label>
   </section>
+
+  <PacksSection onToggled={async () => onChange(await api.getSettings())} />
 
   <section class="card pad">
     <h2>Updates</h2>

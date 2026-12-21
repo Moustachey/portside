@@ -24,7 +24,7 @@
     }
   }
 
-  // Opens in the user's default browser — never assumes a specific browser.
+  // Opens in the user's default browser. Never assumes a specific browser.
   async function open(target: string) {
     try {
       await openUrl(target);

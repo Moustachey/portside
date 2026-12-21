@@ -2,13 +2,15 @@
 
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::ddev::{self, Action, JobStarted, Project};
 use crate::engine::{self, EngineStatus};
 use crate::error::{AppError, AppResult};
+use crate::packs::{self, PackEntry};
 use crate::paths;
+use crate::recommend::{self, Inputs, Recommendation, Usage};
 use crate::settings::{self, Settings, SettingsState};
 use crate::shell;
 
@@ -27,6 +29,8 @@ pub struct AppInfo {
     version: String,
     os: &'static str,
     arch: &'static str,
+    /// False when this desktop has no menu bar / tray support.
+    tray_available: bool,
 }
 
 #[tauri::command]
@@ -35,6 +39,7 @@ pub fn app_info(app: AppHandle) -> AppInfo {
         version: app.package_info().version.to_string(),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
+        tray_available: shell::tray_available(&app),
     }
 }
 
@@ -109,6 +114,24 @@ pub async fn engine_status() -> EngineStatus {
     engine::status().await
 }
 
+/// Which engine Portside would suggest on this computer (brief §4.0).
+#[tauri::command]
+pub async fn engine_recommendation(usage: Option<Usage>) -> Recommendation {
+    let status = engine::status().await;
+    let ram_gb = tokio::task::spawn_blocking(recommend::total_ram_gb)
+        .await
+        .ok()
+        .flatten();
+    recommend::recommend(&Inputs {
+        os: std::env::consts::OS.to_string(),
+        providers: status.providers_installed,
+        engine_running: status.running,
+        context: status.context,
+        ram_gb,
+        usage: usage.unwrap_or_default(),
+    })
+}
+
 #[tauri::command]
 pub async fn list_projects(state: State<'_, SettingsState>) -> AppResult<Vec<Project>> {
     let bin = ddev_binary(&state)?;
@@ -151,5 +174,62 @@ pub async fn open_project_folder(
         .ok_or_else(|| AppError::InvalidProjectName(name.clone()))?;
     app.opener()
         .open_path(project.approot, None::<&str>)
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
+}
+
+fn packs_dir(app: &AppHandle) -> AppResult<PathBuf> {
+    Ok(app.path().app_data_dir()?.join("packs"))
+}
+
+/// Built-in and user Packs, with problems and on/off state.
+#[tauri::command]
+pub fn list_packs(app: AppHandle, state: State<SettingsState>) -> AppResult<Vec<PackEntry>> {
+    let dir = packs_dir(&app)?;
+    Ok(packs::list(
+        Some(&dir),
+        &current_settings(&state).enabled_packs,
+    ))
+}
+
+/// Switch a Pack on or off. Only valid Packs can be switched on.
+#[tauri::command]
+pub fn set_pack_enabled(
+    app: AppHandle,
+    state: State<SettingsState>,
+    id: String,
+    enabled: bool,
+) -> AppResult<Vec<PackEntry>> {
+    let mut settings = current_settings(&state);
+    if enabled {
+        let dir = packs_dir(&app)?;
+        let all = packs::list(Some(&dir), &[]);
+        let pack = all.iter().find(|p| p.folder == id).ok_or_else(|| {
+            AppError::InvalidSettings(format!("There's no Pack called \"{id}\"."))
+        })?;
+        if let Some(problem) = pack.problems.first() {
+            return Err(AppError::InvalidSettings(format!(
+                "This Pack can't be switched on: {problem}"
+            )));
+        }
+        if !settings.enabled_packs.contains(&id) {
+            settings.enabled_packs.push(id);
+        }
+    } else {
+        settings.enabled_packs.retain(|p| p != &id);
+    }
+    settings::save(&app, &settings)?;
+    if let Ok(mut guard) = state.0.lock() {
+        *guard = settings.clone();
+    }
+    list_packs(app, state)
+}
+
+/// Open (creating if needed) the folder where personal Packs go.
+#[tauri::command]
+pub fn open_packs_folder(app: AppHandle) -> AppResult<()> {
+    let dir = packs_dir(&app)?;
+    std::fs::create_dir_all(&dir)?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
         .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
 }

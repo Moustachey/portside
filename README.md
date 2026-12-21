@@ -1,6 +1,6 @@
 # Portside
 
-An elegant, cross-platform desktop app for [DDEV](https://ddev.com) — fast, small, quiet, and built for everyone from first-time WordPress builders to hand-coding pros.
+An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small, quiet, and built for everyone from first-time WordPress builders to hand-coding pros.
 
 > **Status: Stage 0 (foundations).** Not ready for daily use yet. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -11,7 +11,9 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com) — fast, sm
 - Open the site, WP Admin and Mailpit in **your default browser** (any browser).
 - Open the project folder.
 - "Copy as DDEV command" for every action, with streamed command output.
-- Status page: container engine (Docker context, version, installed apps) and DDEV detection.
+- Status page: container engine (Docker context, version, installed apps), DDEV detection, and a recommended engine for your computer.
+- Clear message on the Sites page when Docker isn't running.
+- Packs: optional features you switch on in Settings. All are off by default.
 - Menu bar (macOS) / system tray (Windows, Linux) icon with quick actions.
 - Show or hide Portside in the menu bar/tray and in the Dock/taskbar.
 - Light / dark theme that follows your computer by default.
@@ -46,6 +48,7 @@ Project layout:
 src/                 Svelte UI (design tokens in src/styles/tokens.css)
 src-tauri/           Rust core: DDEV wrapper, engine detection, settings, tray
 addons/              Portside's own DDEV add-ons (one folder each)
+packs/               Built-in Packs: optional Portside features (see packs/README.md)
 docs/                Product brief, roadmap, decisions, release guide
 scripts/             Build helpers (icons, installer size budget)
 .github/workflows/   CI and release (signed builds + auto-update manifest)

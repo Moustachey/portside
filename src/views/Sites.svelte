@@ -1,11 +1,12 @@
 <script lang="ts">
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import type { Action, Project } from "../lib/api";
+  import type { Action, EngineStatus, Project } from "../lib/api";
   import SiteCard from "../components/SiteCard.svelte";
   import JobPanel from "../components/JobPanel.svelte";
 
   let {
     projects,
+    engine,
     loading,
     problem,
     onRefresh,
@@ -13,6 +14,7 @@
     onError,
   }: {
     projects: Project[];
+    engine: EngineStatus | null;
     loading: boolean;
     problem: string | null;
     onRefresh: () => void;
@@ -57,12 +59,25 @@
         <button class="btn" onclick={onRefresh}>Try again</button>
       </p>
     </div>
+  {:else if engine && !engine.running}
+    <div class="notice warning card" role="alert">
+      <strong>Docker isn't running, so your sites can't start.</strong>
+      <p>{engine.problem ?? "Start your Docker app and try again."}</p>
+      <p><button class="btn" onclick={onRefresh}>Try again</button></p>
+    </div>
+    {#if projects.length}
+      <div class="grid">
+        {#each shown as project (project.name)}
+          <SiteCard {project} {onError} />
+        {/each}
+      </div>
+    {/if}
   {:else if !loading && projects.length === 0}
     <div class="empty card">
       <h2>No sites yet</h2>
       <p class="muted">
-        Sites you create with DDEV appear here automatically. Creating sites from Portside arrives in the next stage —
-        for now, run <code>ddev config</code> and <code>ddev start</code> in a project folder.
+        Sites you create with DDEV appear here automatically. Creating sites from Portside arrives in the next stage.
+        For now, run <code>ddev config</code> and <code>ddev start</code> in a project folder.
       </p>
     </div>
   {:else}
@@ -115,6 +130,10 @@
   .notice,
   .empty {
     padding: var(--ps-space-5);
+  }
+  .notice.warning {
+    background: var(--ps-warning-bg);
+    border-color: var(--ps-paused);
   }
   .notice.error {
     background: var(--ps-error-bg);

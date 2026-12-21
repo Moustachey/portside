@@ -18,8 +18,8 @@ and update themselves.
      `plugins.updater.pubkey`, replacing `REPLACE_WITH_TAURI_UPDATER_PUBLIC_KEY`, and commit that change.
 
 2. **Add repository secrets** (GitHub → Settings → Secrets and variables → Actions):
-   - `TAURI_SIGNING_PRIVATE_KEY` — the contents of `~/.tauri/portside.key`
-   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — its password
+   - `TAURI_SIGNING_PRIVATE_KEY`, the contents of `~/.tauri/portside.key`
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, its password
 
 3. **macOS signing & notarisation** (needed before public release, so macOS doesn't block the app):
    Apple Developer Program membership, then add `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,

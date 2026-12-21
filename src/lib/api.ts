@@ -12,6 +12,7 @@ export interface Settings {
   ddevPath: string | null;
   checkUpdatesOnLaunch: boolean;
   prereleaseUpdates: boolean;
+  enabledPacks: string[];
 }
 
 export interface Project {
@@ -39,6 +40,8 @@ export interface AppInfo {
   version: string;
   os: string;
   arch: string;
+  /** False when this desktop has no menu bar / tray support. */
+  trayAvailable: boolean;
 }
 
 export interface DdevInfo {
@@ -56,6 +59,44 @@ export interface EngineStatus {
   problem: string | null;
 }
 
+export type Usage = "personal" | "work" | "unknown";
+export type EngineChoice = "use-existing" | "built-in" | "orb-stack" | "docker-desktop" | "docker-engine";
+
+export interface EngineOption {
+  choice: EngineChoice;
+  label: string;
+  note: string;
+}
+
+export interface Recommendation {
+  choice: EngineChoice;
+  label: string;
+  reason: string;
+  alternatives: EngineOption[];
+  warnings: string[];
+}
+
+export interface PackManifest {
+  schemaVersion: number;
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  homepage: string | null;
+  stacks: string[];
+  permissions: string[];
+  ddevAddons: string[];
+}
+
+export interface PackEntry {
+  folder: string;
+  source: "built-in" | "user";
+  manifest: PackManifest | null;
+  problems: string[];
+  enabled: boolean;
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   getSettings: () => invoke<Settings>("get_settings"),
@@ -64,6 +105,10 @@ export const api = {
   importSettings: (path: string) => invoke<Settings>("import_settings", { path }),
   ddevInfo: () => invoke<DdevInfo>("ddev_info"),
   engineStatus: () => invoke<EngineStatus>("engine_status"),
+  engineRecommendation: (usage: Usage) => invoke<Recommendation>("engine_recommendation", { usage }),
+  listPacks: () => invoke<PackEntry[]>("list_packs"),
+  setPackEnabled: (id: string, enabled: boolean) => invoke<PackEntry[]>("set_pack_enabled", { id, enabled }),
+  openPacksFolder: () => invoke<void>("open_packs_folder"),
   listProjects: () => invoke<Project[]>("list_projects"),
   runAction: (action: Action, project?: string) =>
     invoke<JobStarted>("run_action", { action, project: project ?? null }),

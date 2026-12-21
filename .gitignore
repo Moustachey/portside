@@ -4,7 +4,7 @@ dist/
 src-tauri/target/
 src-tauri/gen/schemas/
 
-# Secrets — never commit signing keys
+# Secrets: never commit signing keys
 *.key
 *.key.pub
 .env
@@ -18,7 +18,7 @@ Thumbs.db
 !.vscode/extensions.json
 *.log
 
-# Private planning files — kept on your computer, never pushed
+# Private planning files: kept on your computer, never pushed
 CLAUDE.md
 docs/PRODUCT_BRIEF.md
 docs/DECISIONS.md

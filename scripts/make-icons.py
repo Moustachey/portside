@@ -3,7 +3,7 @@
 Usage: python3 scripts/make-icons.py
 Then:  npx tauri icon src-tauri/icons/source.png
 
-The motif is a ship's porthole (a ring with four bolts) — "Portside".
+The motif is a ship's porthole (a ring with four bolts), for "Portside".
 Replace with a designed icon before public release.
 """
 from pathlib import Path

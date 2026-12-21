@@ -75,16 +75,24 @@ pub fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<TrayIcon<R>> 
     builder.build(app)
 }
 
+/// True when the menu bar / tray icon was created successfully.
+pub fn tray_available<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.tray_by_id(TRAY_ID).is_some()
+}
+
 /// Apply the tray / Dock / taskbar visibility settings immediately.
+/// If there's no tray on this desktop, the app always stays in the taskbar.
 pub fn apply_visibility<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
+    let has_tray = tray_available(app);
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_visible(settings.show_tray_icon);
     }
+    let show_in_taskbar = settings.show_in_taskbar || !has_tray || !settings.show_tray_icon;
 
     #[cfg(target_os = "macos")]
     {
         use tauri::ActivationPolicy;
-        let policy = if settings.show_in_taskbar {
+        let policy = if show_in_taskbar {
             ActivationPolicy::Regular
         } else {
             ActivationPolicy::Accessory
@@ -94,7 +102,7 @@ pub fn apply_visibility<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
 
     #[cfg(not(target_os = "macos"))]
     if let Some(win) = app.get_webview_window(MAIN_WINDOW) {
-        let _ = win.set_skip_taskbar(!settings.show_in_taskbar);
+        let _ = win.set_skip_taskbar(!show_in_taskbar);
     }
 }
 
@@ -110,8 +118,9 @@ pub fn handle_close_requested<R: Runtime>(window: &tauri::Window<R>, api: &tauri
         .lock()
         .map(|s| s.clone())
         .unwrap_or_default();
-    let keep_running =
-        settings.close_behaviour == CloseBehaviour::KeepRunning && settings.show_tray_icon;
+    let keep_running = settings.close_behaviour == CloseBehaviour::KeepRunning
+        && settings.show_tray_icon
+        && tray_available(app);
     if keep_running {
         api.prevent_close();
         let _ = window.hide();
