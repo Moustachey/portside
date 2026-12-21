@@ -16,7 +16,9 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Automatic updates from GitHub Releases
 - [x] Install or repair DDEV for you (official release, checksum-verified, no password or terminal)
 - [x] First-run setup: essentials (DDEV, container engine, HTTPS), sites folder and platforms, every step skippable
-- [ ] Install a container engine for you (today: one-click download of the recommended one)
+- [x] Linux: install Docker Engine for you with the system's own packages (no VM, the lightest option)
+- [ ] Built-in engine on Windows: Docker Engine inside a Portside-managed WSL2 system (no Docker Desktop)
+- [ ] Built-in engine on macOS: Lima, free and open source (OrbStack stays recommended for personal use)
 - [ ] Trust HTTPS on macOS and Linux without a terminal
 - [x] Live site logs (web server, PHP and database) with search
 - [ ] Built-in mail inbox (Mailpit)

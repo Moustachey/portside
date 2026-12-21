@@ -112,6 +112,7 @@ export type FixId =
   | "enable-wsl"
   | "join-docker-group"
   | "enable-docker-service"
+  | "install-docker-engine"
   | "retry"
   | "open-health";
 export type Level = "ok" | "warning" | "problem" | "skipped";

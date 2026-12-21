@@ -12,6 +12,7 @@
     "enable-wsl": "Turn on WSL",
     "join-docker-group": "Allow my account",
     "enable-docker-service": "Start Docker automatically",
+    "install-docker-engine": "Install Docker Engine",
     retry: "Try again",
     "open-health": "Open Health",
   };

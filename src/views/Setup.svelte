@@ -196,6 +196,8 @@
               <p>{engine.detail}</p>
             {:else if engine?.fix === "start-engine"}
               <p>Installed but not running.</p>
+            {:else if engine?.fix === "install-docker-engine"}
+              <p>Not installed yet. Portside can install Docker Engine, the lightest option on Linux, using your system's own packages. It asks for your password.</p>
             {:else if rec}
               <p>Nothing installed yet. Pick one below; Portside finds it automatically once it's installed.</p>
             {:else}
@@ -205,6 +207,10 @@
           {#if engine?.fix === "start-engine"}
             <button class="btn btn-primary" onclick={() => fixer.startEngine().then(runChecks)} disabled={fixer.engineStarting}>
               {fixer.engineStarting ? "Starting…" : engine.fixLabel}
+            </button>
+          {:else if engine?.fix && engine.fixLabel}
+            <button class="btn btn-primary" onclick={() => fixSystem(engine)} disabled={fixingSystem === engine.id}>
+              {fixingSystem === engine.id ? "Installing…" : engine.fixLabel}
             </button>
           {/if}
         </li>

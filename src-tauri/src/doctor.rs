@@ -31,6 +31,9 @@ pub enum FixId {
     JoinDockerGroup,
     /// Linux: start Docker Engine at boot (asks for a password).
     EnableDockerService,
+    /// Linux: install Docker Engine with the system package manager
+    /// (Debian, Ubuntu, Linux Mint and relatives; asks for a password).
+    InstallDockerEngine,
     /// UI only: run the failed action again.
     Retry,
     /// UI only: open the Health page.
@@ -179,8 +182,29 @@ fn check_engine(status: &EngineStatus) -> Check {
     let check = Check::new("engine", title, Level::Problem, detail);
     match engine_app(status) {
         Some(app) => check.with_fix(FixId::StartEngine, format!("Start {}", app.name())),
+        None if cfg!(target_os = "linux") && paths::find_executable("apt-get").is_some() => {
+            check.with_fix(FixId::InstallDockerEngine, "Install Docker Engine")
+        }
         None => check,
     }
+}
+
+/// The shell script that installs Docker Engine on apt-based Linux, run as
+/// root through pkexec. Uses the distribution's own packages. `user` must
+/// already be checked by `current_user`.
+pub fn docker_engine_script(user: &str) -> String {
+    [
+        "set -e",
+        "export DEBIAN_FRONTEND=noninteractive",
+        "apt-get update",
+        "apt-get install -y docker.io",
+        // Optional extras: older releases may not have these packages.
+        "apt-get install -y docker-buildx || true",
+        "apt-get install -y docker-compose-v2 || true",
+        "systemctl enable --now docker || true",
+        &format!("usermod -aG docker {user}"),
+    ]
+    .join("\n")
 }
 
 // ---------------------------------------------------------------- ports
@@ -587,6 +611,13 @@ pub async fn apply(
             elevated(&["usermod", "-aG", "docker", &user]).await?;
             Ok("Done. Log out and back in (or restart) so the change takes effect.".into())
         }
+        FixId::InstallDockerEngine => {
+            let user = current_user().ok_or_else(|| {
+                AppError::Fix("Portside couldn't tell which account you're using.".into())
+            })?;
+            elevated(&["sh", "-c", &docker_engine_script(&user)]).await?;
+            Ok("Docker Engine is installed. Log out and back in (or restart) so your account can use it.".into())
+        }
         FixId::EnableDockerService => {
             elevated(&["systemctl", "enable", "--now", "docker"]).await?;
             Ok("Docker now starts with your computer.".into())
@@ -868,7 +899,10 @@ mod tests {
         assert_eq!(c.level, Level::Problem);
         assert_eq!(c.fix, Some(FixId::StartEngine));
         assert_eq!(c.fix_label.as_deref(), Some("Start OrbStack"));
-        assert_eq!(check_engine(&status(None, &[])).fix, None);
+        // With nothing installed, only apt-based Linux gets an install button.
+        let expected = (cfg!(target_os = "linux") && paths::find_executable("apt-get").is_some())
+            .then_some(FixId::InstallDockerEngine);
+        assert_eq!(check_engine(&status(None, &[])).fix, expected);
     }
 
     #[test]
@@ -929,6 +963,15 @@ mod tests {
             None,
             "no second move"
         );
+    }
+
+    #[test]
+    fn docker_engine_script_is_fixed_and_safe() {
+        let s = docker_engine_script("alex");
+        assert!(s.starts_with("set -e"));
+        assert!(s.contains("apt-get install -y docker.io"));
+        assert!(s.ends_with("usermod -aG docker alex"));
+        assert!(!s.contains('`') && !s.contains("$("));
     }
 
     #[test]
