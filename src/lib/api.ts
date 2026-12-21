@@ -104,7 +104,16 @@ export interface PackEntry {
   enabled: boolean;
 }
 
-export type FixId = "start-engine" | "use-other-ports" | "trust-https" | "install-ddev" | "retry" | "open-health";
+export type FixId =
+  | "start-engine"
+  | "use-other-ports"
+  | "trust-https"
+  | "install-ddev"
+  | "enable-wsl"
+  | "join-docker-group"
+  | "enable-docker-service"
+  | "retry"
+  | "open-health";
 export type Level = "ok" | "warning" | "problem" | "skipped";
 
 export interface Check {
@@ -114,6 +123,8 @@ export interface Check {
   detail: string;
   fix: FixId | null;
   fixLabel: string | null;
+  /** Plain steps for the person to follow. */
+  steps: string[];
 }
 
 export interface Explanation {

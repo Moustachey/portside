@@ -9,6 +9,9 @@
     "use-other-ports": "Use other ports",
     "trust-https": "Trust HTTPS",
     "install-ddev": "Repair DDEV",
+    "enable-wsl": "Turn on WSL",
+    "join-docker-group": "Allow my account",
+    "enable-docker-service": "Start Docker automatically",
     retry: "Try again",
     "open-health": "Open Health",
   };

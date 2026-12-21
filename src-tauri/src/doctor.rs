@@ -24,6 +24,13 @@ pub enum FixId {
     TrustHttps,
     /// Download DDEV into Portside's own tools folder (install or repair).
     InstallDdev,
+    /// Windows: turn on WSL and the Virtual Machine Platform (asks for
+    /// permission, then needs a restart).
+    EnableWsl,
+    /// Linux: add the person to the docker group (asks for a password).
+    JoinDockerGroup,
+    /// Linux: start Docker Engine at boot (asks for a password).
+    EnableDockerService,
     /// UI only: run the failed action again.
     Retry,
     /// UI only: open the Health page.
@@ -50,10 +57,17 @@ pub struct Check {
     pub fix: Option<FixId>,
     /// Button text for the fix.
     pub fix_label: Option<String>,
+    /// Plain steps for the person to follow, when a button can't do it all.
+    pub steps: Vec<String>,
 }
 
 impl Check {
-    fn new(id: &'static str, title: &'static str, level: Level, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(
+        id: &'static str,
+        title: &'static str,
+        level: Level,
+        detail: impl Into<String>,
+    ) -> Self {
         Self {
             id,
             title,
@@ -61,9 +75,14 @@ impl Check {
             detail: detail.into(),
             fix: None,
             fix_label: None,
+            steps: Vec::new(),
         }
     }
-    fn with_fix(mut self, fix: FixId, label: impl Into<String>) -> Self {
+    pub(crate) fn with_steps(mut self, steps: Vec<String>) -> Self {
+        self.steps = steps;
+        self
+    }
+    pub(crate) fn with_fix(mut self, fix: FixId, label: impl Into<String>) -> Self {
         self.fix = Some(fix);
         self.fix_label = Some(label.into());
         self
@@ -81,7 +100,10 @@ pub async fn run(ddev_override: Option<&str>) -> Vec<Check> {
         tokio::task::spawn_blocking(check_dns),
         check_https(),
     );
-    let mut checks = vec![ddev_check, check_engine(&engine)];
+    // Operating system settings come first: nothing else works without them.
+    let mut checks = crate::system::checks(engine.running).await;
+    checks.push(ddev_check);
+    checks.push(check_engine(&engine));
     checks.extend(ports);
     checks.push(disk.unwrap_or_else(|_| skipped("disk", "Disk space")));
     checks.push(dns.unwrap_or_else(|_| skipped("dns", "Site addresses")));
@@ -557,6 +579,18 @@ pub async fn apply(
     ddev_override: Option<&str>,
 ) -> AppResult<String> {
     match fix {
+        FixId::EnableWsl => enable_wsl().await,
+        FixId::JoinDockerGroup => {
+            let user = current_user().ok_or_else(|| {
+                AppError::Fix("Portside couldn't tell which account you're using.".into())
+            })?;
+            elevated(&["usermod", "-aG", "docker", &user]).await?;
+            Ok("Done. Log out and back in (or restart) so the change takes effect.".into())
+        }
+        FixId::EnableDockerService => {
+            elevated(&["systemctl", "enable", "--now", "docker"]).await?;
+            Ok("Docker now starts with your computer.".into())
+        }
         FixId::InstallDdev => {
             let dir = crate::installer::tools_dir(app)?;
             let version = crate::installer::install_ddev(app, &dir).await?;
@@ -594,6 +628,78 @@ pub async fn apply(
         FixId::Retry | FixId::OpenHealth => Err(AppError::Fix(
             "This fix is handled by the app window.".into(),
         )),
+    }
+}
+
+/// The signed-in user's name, if it's a safe account name.
+fn current_user() -> Option<String> {
+    let name = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .ok()?;
+    let ok = !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    ok.then_some(name)
+}
+
+/// Linux: run a system command through pkexec, which shows the desktop's
+/// own password window. Only fixed commands from this file are passed in.
+async fn elevated(args: &[&str]) -> AppResult<()> {
+    let pkexec = paths::find_executable("pkexec").ok_or_else(|| {
+        AppError::Fix("This computer has no password window Portside can use. Ask your administrator to make this change.".into())
+    })?;
+    let program = paths::find_executable(args[0])
+        .ok_or_else(|| AppError::Fix(format!("{} isn't installed.", args[0])))?;
+    let mut full: Vec<String> = vec![program.display().to_string()];
+    full.extend(args[1..].iter().map(|a| a.to_string()));
+    let refs: Vec<&str> = full.iter().map(String::as_str).collect();
+    let out = process::capture(&pkexec, &refs).await?;
+    if out.success {
+        Ok(())
+    } else if out.stderr.to_lowercase().contains("dismissed")
+        || out.stderr.to_lowercase().contains("not authorized")
+    {
+        Err(AppError::Fix(
+            "Nothing was changed because the password window was closed.".into(),
+        ))
+    } else {
+        Err(AppError::Fix(first_line(&out.stderr)))
+    }
+}
+
+/// Windows: turn on WSL and the Virtual Machine Platform. Windows shows its
+/// own permission prompt; a restart finishes the job.
+async fn enable_wsl() -> AppResult<String> {
+    if !cfg!(windows) {
+        return Err(AppError::Fix("This fix is for Windows.".into()));
+    }
+    let ps = PathBuf::from(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+    let out = process::capture(
+        &ps,
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Process -FilePath wsl.exe -ArgumentList '--install','--no-distribution' -Verb RunAs -Wait",
+        ],
+    )
+    .await?;
+    if out.success {
+        Ok(
+            "WSL is being turned on. Restart Windows when it finishes, then open Portside again."
+                .into(),
+        )
+    } else if out.stderr.to_lowercase().contains("canceled")
+        || out.stderr.to_lowercase().contains("cancelled")
+    {
+        Err(AppError::Fix(
+            "Nothing was changed because the permission prompt was cancelled.".into(),
+        ))
+    } else {
+        Err(AppError::Fix(first_line(&out.stderr)))
     }
 }
 

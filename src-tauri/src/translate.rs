@@ -55,8 +55,8 @@ const RULES: &[Rule] = &[
     Rule {
         patterns: &["permission denied while trying to connect to the docker"],
         title: "Portside isn't allowed to use Docker",
-        detail: "Your user account needs to be in the \"docker\" group. After it's added, log out and back in.",
-        fix: None,
+        detail: "Your account needs to be in the \"docker\" group. Health can add it for you.",
+        fix: Some(FixId::OpenHealth),
     },
     Rule {
         patterns: &["no space left on device", "not enough disk space", "disk is full"],
@@ -160,8 +160,8 @@ const RULES: &[Rule] = &[
             "please enable the virtual machine platform",
         ],
         title: "Windows needs a setting switched on",
-        detail: "Docker needs Windows virtualisation (WSL 2). Turn on \"Virtual Machine Platform\" in Windows Features, restart, then try again.",
-        fix: None,
+        detail: "Docker needs Windows virtualisation (WSL 2), which is off. Health shows how to turn it on.",
+        fix: Some(FixId::OpenHealth),
     },
     Rule {
         patterns: &["requires docker version", "docker version is too old", "minimum docker version"],

@@ -39,7 +39,22 @@
   const ddev = $derived(check("ddev"));
   const engine = $derived(check("engine"));
   const https = $derived(check("https"));
-  const essentialsOk = $derived(ddev?.level === "ok" && engine?.level === "ok");
+  // OS settings that block everything else; shown first.
+  const system = $derived(checks.filter((c) => c.id.startsWith("system-") && c.level !== "ok"));
+  let fixingSystem = $state<string | null>(null);
+  async function fixSystem(c: Check) {
+    if (!c.fix) return;
+    fixingSystem = c.id;
+    try {
+      await fixer.run(c.fix);
+      await runChecks();
+    } finally {
+      fixingSystem = null;
+    }
+  }
+  const essentialsOk = $derived(
+    ddev?.level === "ok" && engine?.level === "ok" && !system.some((c) => c.level === "problem"),
+  );
 
   async function runChecks() {
     try {
@@ -130,6 +145,34 @@
     {:else if step === 1}
       <h1>Essentials</h1>
       <p class="muted">Portside needs DDEV and a container engine (Docker) to run your sites.</p>
+
+      {#if system.length}
+        <div class="first card" role="alert">
+          <strong>Do this first</strong>
+          <p class="muted small">Your computer needs a setting changed before any container engine can run.</p>
+          <ul class="rows">
+            {#each system as c (c.id)}
+              <li>
+                <span class={["level", `lvl-${c.level}`]}>{levelText[c.level]}</span>
+                <div class="body">
+                  <strong>{c.title}</strong>
+                  <p>{c.detail}</p>
+                  {#if c.steps.length}
+                    <ol class="steps">
+                      {#each c.steps as s, i (i)}<li>{s}</li>{/each}
+                    </ol>
+                  {/if}
+                </div>
+                {#if c.fix && c.fixLabel}
+                  <button class="btn btn-primary" onclick={() => fixSystem(c)} disabled={fixingSystem === c.id}>
+                    {fixingSystem === c.id ? "Working…" : c.fixLabel}
+                  </button>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
 
       <ul class="rows">
         <li>
@@ -360,6 +403,25 @@
   .lvl-problem {
     background: var(--ps-error-bg);
     color: var(--ps-error);
+  }
+  .first {
+    padding: var(--ps-space-3) var(--ps-space-4);
+    border-color: var(--ps-error);
+    background: var(--ps-error-bg);
+  }
+  .first .level {
+    background: var(--ps-surface);
+  }
+  .first .rows {
+    margin-bottom: 0;
+  }
+  .steps {
+    margin: var(--ps-space-2) 0 0;
+    padding-left: var(--ps-space-5);
+    display: grid;
+    gap: 4px;
+    font-size: var(--ps-font-size-sm);
+    color: var(--ps-text);
   }
   .engine-pick {
     margin-left: calc(92px + var(--ps-space-3));

@@ -8,6 +8,7 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Site list with live status; start, stop, restart, start all, stop all, power off
 - [x] Create a site: PHP, static HTML, or a one-click starter from a Pack (Laravel and WordPress so far)
 - [x] Add a folder you already have as a site
+- [x] Detects operating system settings that block Docker (Windows WSL and virtualisation, macOS virtual machines, Linux docker group and service) and shows what to do first, with one-click fixes where possible
 - [x] Health page with fixes in one click (start Docker, free up web ports, trust HTTPS on Windows)
 - [x] Plain-English explanations when something fails, with a fix or Try again
 - [x] Menu bar / system tray, light and dark themes, settings export and import

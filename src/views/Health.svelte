@@ -86,6 +86,11 @@
           <div class="body">
             <strong>{check.title}</strong>
             <p>{check.detail}</p>
+            {#if check.steps.length && check.level !== "ok"}
+              <ol class="steps">
+                {#each check.steps as s, i (i)}<li>{s}</li>{/each}
+              </ol>
+            {/if}
           </div>
           {#if check.fix && check.fixLabel}
             <button class="btn btn-primary" disabled={busy(check)} onclick={() => fix(check)}>
@@ -198,6 +203,13 @@
   dd {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+  .steps {
+    margin: var(--ps-space-2) 0 0;
+    padding-left: var(--ps-space-5);
+    display: grid;
+    gap: 4px;
+    font-size: var(--ps-font-size-sm);
   }
   .checks {
     list-style: none;

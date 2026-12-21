@@ -14,6 +14,7 @@ mod recommend;
 mod settings;
 mod shell;
 mod sites;
+mod system;
 mod translate;
 
 use std::sync::Mutex;

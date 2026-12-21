@@ -216,13 +216,15 @@
     {/if}
   </main>
 
-  {#if toast}
-    <div class="toast card" role="status" aria-live="polite">
-      <span>{toast}</span>
-      <button class="btn btn-ghost" onclick={() => (toast = null)} aria-label="Dismiss">✕</button>
-    </div>
-  {/if}
 </div>
+{/if}
+
+<!-- Outside the layout so messages show during setup too. -->
+{#if toast}
+  <div class="toast card" role="status" aria-live="polite">
+    <span>{toast}</span>
+    <button class="btn btn-ghost" onclick={() => (toast = null)} aria-label="Dismiss">✕</button>
+  </div>
 {/if}
 
 <style>
