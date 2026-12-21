@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { copyText } from "../lib/clipboard";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, errorMessage, type Action, type Project } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
@@ -18,7 +19,7 @@
     try {
       const started = await api.runAction(action, project.name);
       lastCommand = started.command;
-      jobs.add(started, `${title} ${project.name}`, action, project.name);
+      jobs.add(started, `${title} ${project.name}`, { action, project: project.name });
     } catch (e) {
       onError(errorMessage(e));
     }
@@ -36,6 +37,18 @@
   async function openFolder() {
     try {
       await api.openProjectFolder(project.name);
+    } catch (e) {
+      onError(errorMessage(e));
+    }
+  }
+
+  let passwordCopied = $state(false);
+  async function copyWpPassword() {
+    try {
+      const login = await api.siteLogin(project.name);
+      if (!login) return onError("Portside doesn't have a saved login for this site.");
+      passwordCopied = await copyText(login.password);
+      setTimeout(() => (passwordCopied = false), 1500);
     } catch (e) {
       onError(errorMessage(e));
     }
@@ -70,6 +83,9 @@
     <button class="btn" onclick={() => url && open(url)} disabled={!running || !url}>Open site</button>
     {#if adminUrl}
       <button class="btn" onclick={() => open(adminUrl)} disabled={!running}>WP Admin</button>
+      <button class="btn" onclick={copyWpPassword} title="Copy the WordPress admin password">
+        {passwordCopied ? "Copied" : "Password"}
+      </button>
     {/if}
     {#if mailUrl}
       <button class="btn" onclick={() => open(mailUrl)} disabled={!running}>Mail</button>

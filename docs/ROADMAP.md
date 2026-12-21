@@ -48,4 +48,8 @@ Each stage ends with a hardening gate (bug fixes only) and must meet its exit te
 - [ ] Trust HTTPS on macOS and Linux without a terminal (needs a native password prompt)
 - [ ] Prerequisite installer: install DDEV, mkcert and the recommended engine for you
 - [ ] Repair a broken DDEV install (for example, missing `ddev-hostname`)
-- [ ] Remaining Stage 1 items in the product brief (create site, onboarding, logs, Mailpit, and more)
+- [x] Create site: PHP, static HTML, and one-click WordPress (WordPress Pack v0, off by default), with a resumable Try again
+- [x] Add an existing folder as a site (sets it up if needed)
+- [x] WordPress admin login generated, shown once and remembered (copy from the site card)
+- [ ] Store WordPress logins in the system keychain; WP Admin auto-login
+- [ ] Remaining Stage 1 items in the product brief (onboarding, logs, Mailpit, remove/rename site, and more)

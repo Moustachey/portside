@@ -4,6 +4,11 @@
   import SiteCard from "../components/SiteCard.svelte";
   import JobPanel from "../components/JobPanel.svelte";
   import { fixer } from "../lib/fixes.svelte";
+  import { open as pickFolder } from "@tauri-apps/plugin-dialog";
+  import { api, errorMessage, type SiteLogin } from "../lib/api";
+  import { jobs } from "../lib/jobs.svelte";
+  import { copyText } from "../lib/clipboard";
+  import NewSiteDialog from "../components/NewSiteDialog.svelte";
 
   let {
     projects,
@@ -13,6 +18,8 @@
     onRefresh,
     onGlobalAction,
     onError,
+    wordpressOn,
+    onPacksChanged,
   }: {
     projects: Project[];
     engine: EngineStatus | null;
@@ -21,7 +28,31 @@
     onRefresh: () => void;
     onGlobalAction: (action: Action) => void;
     onError: (msg: string) => void;
+    wordpressOn: boolean;
+    onPacksChanged: () => void;
   } = $props();
+
+  let creating = $state(false);
+  let newLogin = $state<{ site: string; login: SiteLogin } | null>(null);
+  let copied = $state(false);
+
+  async function addFolder() {
+    const folder = await pickFolder({ directory: true, multiple: false });
+    if (typeof folder !== "string") return;
+    const label = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
+    try {
+      const retry = () => api.addExistingSite(folder);
+      jobs.add(await retry(), `Adding ${label}`, { retry });
+    } catch (e) {
+      onError(errorMessage(e));
+    }
+  }
+
+  async function copyPassword() {
+    if (!newLogin) return;
+    copied = await copyText(newLogin.login.password);
+    setTimeout(() => (copied = false), 1500);
+  }
 
   let filter = $state("");
   const shown = $derived(
@@ -40,6 +71,8 @@
       <p class="muted">{projects.length} {projects.length === 1 ? "site" : "sites"} · {runningCount} running</p>
     </div>
     <div class="tools">
+      <button class="btn btn-primary" onclick={() => (creating = true)}>New site</button>
+      <button class="btn" onclick={addFolder}>Add folder…</button>
       <label class="visually-hidden" for="site-filter">Filter sites</label>
       <input id="site-filter" class="search" placeholder="Filter sites" bind:value={filter} />
       <button class="btn" onclick={onRefresh} disabled={loading}>{loading ? "Refreshing…" : "Refresh"}</button>
@@ -49,6 +82,31 @@
   </header>
 
   <JobPanel />
+
+  {#if newLogin}
+    <div class="notice login card" role="status">
+      <div>
+        <strong>WordPress login for {newLogin.site}</strong>
+        <p>User <span class="mono">{newLogin.login.user}</span>, password <span class="mono selectable">{newLogin.login.password}</span>. Portside remembers it for you.</p>
+      </div>
+      <div class="row">
+        <button class="btn" onclick={copyPassword}>{copied ? "Copied" : "Copy password"}</button>
+        <button class="btn btn-ghost" onclick={() => (newLogin = null)} aria-label="Dismiss">✕</button>
+      </div>
+    </div>
+  {/if}
+
+  {#if creating}
+    <NewSiteDialog
+      {wordpressOn}
+      {onPacksChanged}
+      onClose={() => (creating = false)}
+      onCreated={(site, login) => {
+        if (login) newLogin = { site, login };
+        onRefresh();
+      }}
+    />
+  {/if}
 
   {#if problem}
     <div class="notice error card" role="alert">
@@ -88,9 +146,10 @@
   {:else if !loading && projects.length === 0}
     <div class="empty card">
       <h2>No sites yet</h2>
-      <p class="muted">
-        Sites you create with DDEV appear here automatically. Creating sites from Portside arrives in the next stage.
-        For now, run <code>ddev config</code> and <code>ddev start</code> in a project folder.
+      <p class="muted">Create your first site, or add a folder you already have. Sites you made with DDEV before show up here too.</p>
+      <p class="row center">
+        <button class="btn btn-primary" onclick={() => (creating = true)}>New site</button>
+        <button class="btn" onclick={addFolder}>Add folder…</button>
       </p>
     </div>
   {:else}
@@ -147,6 +206,18 @@
   .row {
     display: flex;
     gap: var(--ps-space-2);
+  }
+  .notice.login {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--ps-space-3);
+  }
+  .notice.login p {
+    margin: 2px 0 0;
+  }
+  .center {
+    justify-content: center;
   }
   .notice.warning {
     background: var(--ps-warning-bg);

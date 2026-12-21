@@ -12,6 +12,7 @@ export interface Settings {
   ddevPath: string | null;
   checkUpdatesOnLaunch: boolean;
   prereleaseUpdates: boolean;
+  sitesFolder: string | null;
   enabledPacks: string[];
 }
 
@@ -115,6 +116,19 @@ export interface Explanation {
   fix: FixId | null;
 }
 
+export type SiteKind = "php" | "static" | "wordpress";
+
+export interface SiteLogin {
+  user: string;
+  password: string;
+}
+
+export interface SiteCreated {
+  job: JobStarted;
+  folder: string;
+  login: SiteLogin | null;
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   getSettings: () => invoke<Settings>("get_settings"),
@@ -124,6 +138,13 @@ export const api = {
   ddevInfo: () => invoke<DdevInfo>("ddev_info"),
   engineStatus: () => invoke<EngineStatus>("engine_status"),
   engineRecommendation: (usage: Usage) => invoke<Recommendation>("engine_recommendation", { usage }),
+  sitesFolder: () => invoke<string>("sites_folder"),
+  createSite: (name: string, kind: SiteKind, parent: string | null) =>
+    invoke<SiteCreated>("create_site", { name, kind, parent }),
+  resumeSite: (name: string, kind: SiteKind, folder: string) =>
+    invoke<JobStarted>("resume_site", { name, kind, folder }),
+  addExistingSite: (folder: string) => invoke<JobStarted>("add_existing_site", { folder }),
+  siteLogin: (name: string) => invoke<SiteLogin | null>("site_login", { name }),
   runDoctor: () => invoke<Check[]>("run_doctor"),
   applyFix: (fix: FixId) => invoke<string>("apply_fix", { fix }),
   listPacks: () => invoke<PackEntry[]>("list_packs"),

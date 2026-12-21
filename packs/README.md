@@ -33,7 +33,7 @@ Each Pack is a folder with a `pack.json` at its root:
 
 Where Portside looks:
 
-- **Built-in Packs**: folders here in `packs/`, compiled into the app.
+- **Built-in Packs**: folders here in `packs/`, compiled into the app. Current: `hello` (sample) and `wordpress` (one-click WordPress sites).
 - **Your own Packs**: `packs/<id>/pack.json` inside Portside's data folder (see Settings > Packs).
 
 Stage 0 only lists, checks and switches Packs on or off. Running Pack code arrives in a later stage.

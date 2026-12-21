@@ -10,7 +10,9 @@ export interface Job {
   status: "running" | "succeeded" | "failed";
   project?: string;
   /** What was run, so the job can be retried. */
-  action: Action;
+  action?: Action;
+  /** Custom retry, for jobs that aren't a single action (e.g. new sites). */
+  retry?: () => Promise<JobStarted>;
   /** Plain-English reason, set when the job failed. */
   explanation?: Explanation;
 }
@@ -25,17 +27,21 @@ class JobStore {
     return this.jobs.filter((j) => j.status === "running");
   }
 
-  add(started: JobStarted, title: string, action: Action, project?: string) {
+  add(started: JobStarted, title: string, opts: { action?: Action; project?: string; retry?: () => Promise<JobStarted> } = {}) {
     this.jobs.unshift({
       id: started.jobId,
       title,
       command: started.command,
       lines: [],
       status: "running",
-      project,
-      action,
+      ...opts,
     });
     this.jobs = this.jobs.slice(0, 20);
+  }
+
+  /** Drop a finished job, e.g. when it's replaced by a retry. */
+  remove(id: number) {
+    this.jobs = this.jobs.filter((j) => j.id !== id || j.status === "running");
   }
 
   isBusy(project: string) {

@@ -11,6 +11,7 @@ mod process;
 mod recommend;
 mod settings;
 mod shell;
+mod sites;
 mod translate;
 
 use std::sync::Mutex;
@@ -57,6 +58,11 @@ pub fn run() {
             commands::engine_status,
             commands::engine_recommendation,
             commands::run_doctor,
+            commands::sites_folder,
+            commands::create_site,
+            commands::add_existing_site,
+            commands::site_login,
+            commands::resume_site,
             commands::apply_fix,
             commands::list_packs,
             commands::set_pack_enabled,

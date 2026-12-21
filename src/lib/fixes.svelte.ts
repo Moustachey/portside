@@ -1,5 +1,5 @@
 // Runs fixes the person chooses, from Health, a failed job or a banner.
-import { api, errorMessage, type Action, type FixId } from "./api";
+import { api, errorMessage, type FixId } from "./api";
 import { jobs, type Job } from "./jobs.svelte";
 
 const ENGINE_POLL_MS = 3000;
@@ -28,9 +28,15 @@ class Fixer {
   }
 
   async retry(job: Job) {
+    jobs.remove(job.id);
     try {
-      const started = await api.runAction(job.action as Action, job.project);
-      jobs.add(started, job.title, job.action, job.project);
+      if (job.retry) {
+        jobs.add(await job.retry(), job.title, { project: job.project, retry: job.retry });
+        return;
+      }
+      if (!job.action) return;
+      const started = await api.runAction(job.action, job.project);
+      jobs.add(started, job.title, { action: job.action, project: job.project });
     } catch (e) {
       this.notify(errorMessage(e));
     }

@@ -6,6 +6,8 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 
 ## What works today (Stage 0)
 
+- Create a site in one click: PHP, static HTML, or WordPress (with the WordPress Pack switched on).
+- Add a folder you already have as a site.
 - Lists your existing DDEV projects with live status.
 - Start, stop, restart a site; start all / stop all / power off DDEV.
 - Open the site, WP Admin and Mailpit in **your default browser** (any browser).

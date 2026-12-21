@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "wordpress",
+  "name": "WordPress Pack",
+  "version": "0.1.0",
+  "description": "Create WordPress sites in one click. WordPress is downloaded and installed for you, with an admin login Portside remembers.",
+  "author": "Portside",
+  "homepage": "https://github.com/Moustachey/portside/tree/main/packs/wordpress",
+  "stacks": ["wordpress"],
+  "permissions": ["run-ddev", "write-project-files", "network"],
+  "ddevAddons": []
+}

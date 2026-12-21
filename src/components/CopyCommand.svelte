@@ -20,9 +20,13 @@
   .copy {
     padding: 2px 8px;
     gap: 10px;
+    max-width: 100%;
+    text-align: left;
   }
   .cmd {
     color: var(--ps-text-muted);
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .hint {
     font-family: var(--ps-font-sans);

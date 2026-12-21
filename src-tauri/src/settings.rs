@@ -44,6 +44,8 @@ pub struct Settings {
     pub check_updates_on_launch: bool,
     /// Receive pre-release (beta/alpha) builds.
     pub prerelease_updates: bool,
+    /// Folder for new sites. Empty means `~/Sites`.
+    pub sites_folder: Option<String>,
     /// Ids of Packs the person has switched on. Empty by default.
     pub enabled_packs: Vec<String>,
 }
@@ -58,6 +60,7 @@ impl Default for Settings {
             ddev_path: None,
             check_updates_on_launch: true,
             prerelease_updates: false,
+            sites_folder: None,
             enabled_packs: Vec::new(),
         }
     }

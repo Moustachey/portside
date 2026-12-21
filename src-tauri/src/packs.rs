@@ -18,7 +18,17 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
 ];
 
 /// Packs compiled into the app, from the repo's `packs/` folder.
-const BUILT_IN: &[(&str, &str)] = &[("hello", include_str!("../../packs/hello/pack.json"))];
+const BUILT_IN: &[(&str, &str)] = &[
+    ("hello", include_str!("../../packs/hello/pack.json")),
+    ("wordpress", include_str!("../../packs/wordpress/pack.json")),
+];
+
+/// True when a built-in Pack is switched on and valid.
+pub fn is_enabled(id: &str, enabled: &[String]) -> bool {
+    list(None, enabled)
+        .iter()
+        .any(|p| p.folder == id && p.enabled)
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -198,6 +208,13 @@ mod tests {
             assert!(p.problems.is_empty(), "{}: {:?}", p.folder, p.problems);
             assert!(!p.enabled);
         }
+    }
+
+    #[test]
+    fn is_enabled_checks_built_ins() {
+        assert!(!is_enabled("wordpress", &[]));
+        assert!(is_enabled("wordpress", &["wordpress".into()]));
+        assert!(!is_enabled("missing", &["missing".into()]));
     }
 
     #[test]

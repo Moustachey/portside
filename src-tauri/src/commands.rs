@@ -14,6 +14,7 @@ use crate::paths;
 use crate::recommend::{self, Inputs, Recommendation, Usage};
 use crate::settings::{self, Settings, SettingsState};
 use crate::shell;
+use crate::sites::{self, Logins, SiteKind, SiteLogin};
 
 fn current_settings(state: &State<SettingsState>) -> Settings {
     state.0.lock().map(|s| s.clone()).unwrap_or_default()
@@ -247,4 +248,131 @@ pub async fn run_doctor(state: State<'_, SettingsState>) -> AppResult<Vec<Check>
 pub async fn apply_fix(state: State<'_, SettingsState>, fix: FixId) -> AppResult<String> {
     let settings = current_settings(&state);
     doctor::apply(fix, settings.ddev_path.as_deref()).await
+}
+
+fn effective_sites_folder(settings: &Settings) -> PathBuf {
+    settings
+        .sites_folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(sites::default_sites_folder)
+}
+
+/// Where new sites will be created.
+#[tauri::command]
+pub fn sites_folder(state: State<SettingsState>) -> String {
+    effective_sites_folder(&current_settings(&state))
+        .display()
+        .to_string()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteCreated {
+    job: JobStarted,
+    folder: String,
+    login: Option<SiteLogin>,
+}
+
+/// Create a new site and start it. Checks run before anything is written.
+#[tauri::command]
+pub async fn create_site(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    kind: SiteKind,
+    parent: Option<String>,
+) -> AppResult<SiteCreated> {
+    let settings = current_settings(&state);
+    sites::validate_new_name(&name)?;
+    if let Some(pack) = kind.required_pack() {
+        if !packs::is_enabled(pack, &settings.enabled_packs) {
+            return Err(AppError::InvalidSettings(
+                "Switch on the WordPress Pack in Settings to create WordPress sites.".into(),
+            ));
+        }
+    }
+    let bin = ddev_binary(&state)?;
+    if ddev::list(&bin).await?.iter().any(|p| p.name == name) {
+        return Err(AppError::InvalidSettings(format!(
+            "You already have a site called \"{name}\". Pick another name."
+        )));
+    }
+    let parent = parent
+        .map(PathBuf::from)
+        .unwrap_or_else(|| effective_sites_folder(&settings));
+    let dir = sites::prepare_folder(&parent, &name)?;
+    if let Some((file, contents)) = sites::starter_file(kind, &name) {
+        std::fs::write(dir.join(file), contents)?;
+    }
+    let login = if kind == SiteKind::Wordpress {
+        let login = SiteLogin {
+            user: sites::WP_ADMIN_USER.into(),
+            password: sites::generate_password(),
+        };
+        // Saved first, so the login is never lost even if a later step fails.
+        Logins::new(&app.path().app_data_dir()?).save(&name, &login)?;
+        Some(login)
+    } else {
+        None
+    };
+    let steps = sites::plan(kind, &name, &dir, login.as_ref());
+    let job = ddev::spawn_steps(&app, bin, steps.clone(), sites::preview(&steps))?;
+    Ok(SiteCreated {
+        job,
+        folder: dir.display().to_string(),
+        login,
+    })
+}
+
+/// Add a folder as a site: set it up if needed, then start it.
+#[tauri::command]
+pub async fn add_existing_site(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    folder: String,
+) -> AppResult<JobStarted> {
+    let dir = PathBuf::from(&folder);
+    if !dir.is_dir() {
+        return Err(AppError::InvalidSettings(format!(
+            "\"{folder}\" isn't a folder Portside can open."
+        )));
+    }
+    let bin = ddev_binary(&state)?;
+    let steps = sites::plan_existing(&dir);
+    ddev::spawn_steps(&app, bin, steps.clone(), sites::preview(&steps))
+}
+
+/// The saved WordPress login for a site Portside created, if any.
+#[tauri::command]
+pub fn site_login(app: AppHandle, name: String) -> AppResult<Option<SiteLogin>> {
+    Ok(Logins::new(&app.path().app_data_dir()?).get(&name))
+}
+
+/// Finish setting up a new site after a failed step (the Try again button).
+#[tauri::command]
+pub async fn resume_site(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    kind: SiteKind,
+    folder: String,
+) -> AppResult<JobStarted> {
+    sites::validate_new_name(&name)?;
+    let dir = PathBuf::from(&folder);
+    if !dir.is_dir() {
+        return Err(AppError::InvalidSettings(format!(
+            "The folder for \"{name}\" is missing. Create the site again."
+        )));
+    }
+    let login = if kind == SiteKind::Wordpress {
+        Logins::new(&app.path().app_data_dir()?).get(&name)
+    } else {
+        None
+    };
+    let bin = ddev_binary(&state)?;
+    let steps = sites::plan_resume(kind, &name, &dir, login.as_ref());
+    ddev::spawn_steps(&app, bin, steps.clone(), sites::preview(&steps))
 }

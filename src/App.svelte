@@ -64,7 +64,7 @@
       poweroff: "Powering off DDEV",
     };
     try {
-      jobs.add(await api.runAction(action), titles[action] ?? action, action);
+      jobs.add(await api.runAction(action), titles[action] ?? action, { action });
     } catch (e) {
       showError(errorMessage(e));
     }
@@ -171,7 +171,17 @@
 
   <main class="content">
     {#if view === "sites"}
-      <Sites {projects} {engine} {loading} {problem} onRefresh={refresh} onGlobalAction={globalAction} onError={showError} />
+      <Sites
+        {projects}
+        {engine}
+        {loading}
+        {problem}
+        onRefresh={refresh}
+        onGlobalAction={globalAction}
+        onError={showError}
+        wordpressOn={settings?.enabledPacks.includes("wordpress") ?? false}
+        onPacksChanged={async () => onSettingsChange(await api.getSettings())}
+      />
     {:else if view === "health"}
       <Health {checks} onRecheck={() => runChecks(true)} />
     {:else if settings && info}

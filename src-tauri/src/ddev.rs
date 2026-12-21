@@ -195,66 +195,54 @@ pub const EVENT_JOB_FINISHED: &str = "job://finished";
 
 static NEXT_JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// One `ddev` command in a job, run in `cwd` when given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub args: Vec<String>,
+    pub cwd: Option<PathBuf>,
+}
+
+impl Step {
+    pub fn new(args: &[&str]) -> Self {
+        Self {
+            args: args.iter().map(|a| a.to_string()).collect(),
+            cwd: None,
+        }
+    }
+    pub fn in_dir(mut self, dir: &Path) -> Self {
+        self.cwd = Some(dir.to_path_buf());
+        self
+    }
+}
+
 /// Start a long-running `ddev` command. Output is streamed to the UI as
 /// events; returns immediately with a job id.
 pub fn spawn_job(app: &AppHandle, ddev: PathBuf, args: Vec<String>) -> AppResult<JobStarted> {
-    let job_id = NEXT_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let command = command_preview(&args);
-    let mut child = process::command(&ddev)
-        .args(&args)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .stdin(std::process::Stdio::null())
-        .spawn()?;
+    spawn_steps(app, ddev, vec![Step { args, cwd: None }], command)
+}
 
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
+/// Run `steps` one after another as a single job, stopping at the first
+/// failure. `command` is what "Copy as DDEV command" shows.
+pub fn spawn_steps(
+    app: &AppHandle,
+    ddev: PathBuf,
+    steps: Vec<Step>,
+    command: String,
+) -> AppResult<JobStarted> {
+    let job_id = NEXT_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let app = app.clone();
     let log = Arc::new(Mutex::new(VecDeque::new()));
 
     tauri::async_runtime::spawn(async move {
-        let a1 = app.clone();
-        let log1 = log.clone();
-        let log2 = log.clone();
-        let out_task = async move {
-            if let Some(out) = stdout {
-                let mut lines = BufReader::new(out).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    remember(&log1, &line);
-                    let _ = a1.emit(
-                        EVENT_JOB_OUTPUT,
-                        JobOutput {
-                            job_id,
-                            stream: "stdout",
-                            line,
-                        },
-                    );
-                }
+        let mut result = (true, Some(0));
+        for step in steps {
+            result = run_step(&app, job_id, &ddev, &step, &log).await;
+            if !result.0 {
+                break;
             }
-        };
-        let a2 = app.clone();
-        let err_task = async move {
-            if let Some(err) = stderr {
-                let mut lines = BufReader::new(err).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    remember(&log2, &line);
-                    let _ = a2.emit(
-                        EVENT_JOB_OUTPUT,
-                        JobOutput {
-                            job_id,
-                            stream: "stderr",
-                            line,
-                        },
-                    );
-                }
-            }
-        };
-        tokio::join!(out_task, err_task);
-        let status = child.wait().await;
-        let (success, code) = match status {
-            Ok(s) => (s.success(), s.code()),
-            Err(_) => (false, None),
-        };
+        }
+        let (success, code) = result;
         let explanation = if success {
             None
         } else {
@@ -276,6 +264,75 @@ pub fn spawn_job(app: &AppHandle, ddev: PathBuf, args: Vec<String>) -> AppResult
     });
 
     Ok(JobStarted { job_id, command })
+}
+
+/// Run one step, streaming its output. Returns (success, exit code).
+async fn run_step(
+    app: &AppHandle,
+    job_id: u64,
+    ddev: &Path,
+    step: &Step,
+    log: &Arc<Mutex<VecDeque<String>>>,
+) -> (bool, Option<i32>) {
+    let mut cmd = process::command(ddev);
+    cmd.args(&step.args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .stdin(std::process::Stdio::null());
+    if let Some(dir) = &step.cwd {
+        cmd.current_dir(dir);
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let line = format!("Couldn't run DDEV: {e}");
+            remember(log, &line);
+            let _ = app.emit(
+                EVENT_JOB_OUTPUT,
+                JobOutput {
+                    job_id,
+                    stream: "stderr",
+                    line,
+                },
+            );
+            return (false, None);
+        }
+    };
+
+    let stream = |reader: Option<Box<dyn tokio::io::AsyncRead + Unpin + Send>>,
+                  name: &'static str| {
+        let app = app.clone();
+        let log = log.clone();
+        async move {
+            if let Some(r) = reader {
+                let mut lines = BufReader::new(r).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    remember(&log, &line);
+                    let _ = app.emit(
+                        EVENT_JOB_OUTPUT,
+                        JobOutput {
+                            job_id,
+                            stream: name,
+                            line,
+                        },
+                    );
+                }
+            }
+        }
+    };
+    let out = child
+        .stdout
+        .take()
+        .map(|o| Box::new(o) as Box<dyn tokio::io::AsyncRead + Unpin + Send>);
+    let err = child
+        .stderr
+        .take()
+        .map(|e| Box::new(e) as Box<dyn tokio::io::AsyncRead + Unpin + Send>);
+    tokio::join!(stream(out, "stdout"), stream(err, "stderr"));
+    match child.wait().await {
+        Ok(s) => (s.success(), s.code()),
+        Err(_) => (false, None),
+    }
 }
 
 #[cfg(test)]
