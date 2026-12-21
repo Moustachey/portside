@@ -13,7 +13,10 @@
   const sorted = $derived([...checks].sort((a, b) => order[a.level] - order[b.level]));
   const allGood = $derived(checks.length > 0 && checks.every((c) => c.level === "ok" || c.level === "skipped"));
 
-  const busy = (c: Check) => fixing === c.id || (c.fix === "start-engine" && fixer.engineStarting);
+  const busy = (c: Check) =>
+    fixing === c.id ||
+    (c.fix === "start-engine" && fixer.engineStarting) ||
+    (c.fix === "install-ddev" && fixer.installing !== null);
 
   async function fix(check: Check) {
     if (!check.fix) return;
@@ -86,7 +89,7 @@
           </div>
           {#if check.fix && check.fixLabel}
             <button class="btn btn-primary" disabled={busy(check)} onclick={() => fix(check)}>
-              {busy(check) ? "Working…" : check.fixLabel}
+              {busy(check) ? (check.fix === "install-ddev" ? fixer.installing : "Working…") : check.fixLabel}
             </button>
           {/if}
         </li>

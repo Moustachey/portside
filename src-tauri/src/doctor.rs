@@ -22,6 +22,8 @@ pub enum FixId {
     UseOtherPorts,
     /// Trust DDEV's local HTTPS certificates (Windows only for now).
     TrustHttps,
+    /// Download DDEV into Portside's own tools folder (install or repair).
+    InstallDdev,
     /// UI only: run the failed action again.
     Retry,
     /// UI only: open the Health page.
@@ -98,9 +100,20 @@ async fn check_ddev(bin: Option<PathBuf>) -> Check {
             "ddev",
             title,
             Level::Problem,
-            "DDEV isn't installed, or Portside can't find it. Portside will install it for you in a coming update.",
-        );
+            "DDEV isn't installed yet. Portside can download and set it up for you. No password needed.",
+        )
+        .with_fix(FixId::InstallDdev, "Install DDEV");
     };
+    // DDEV needs its helper next to it or on the PATH to add site addresses.
+    if paths::find_executable("ddev-hostname").is_none() {
+        return Check::new(
+            "ddev",
+            title,
+            Level::Problem,
+            "DDEV is missing one of its parts (ddev-hostname), so some sites won't start. Portside can repair it.",
+        )
+        .with_fix(FixId::InstallDdev, "Repair DDEV");
+    }
     match ddev::version(&bin).await {
         Ok(v) => {
             let version = v
@@ -108,14 +121,20 @@ async fn check_ddev(bin: Option<PathBuf>) -> Check {
                 .and_then(|x| x.as_str())
                 .unwrap_or("unknown version")
                 .to_string();
+            let source = if paths::has_managed_ddev() {
+                " (installed by Portside)"
+            } else {
+                ""
+            };
             Check::new(
                 "ddev",
                 title,
                 Level::Ok,
-                format!("DDEV {version} is installed."),
+                format!("DDEV {version} is installed{source}."),
             )
         }
-        Err(e) => Check::new("ddev", title, Level::Problem, e.to_string()),
+        Err(e) => Check::new("ddev", title, Level::Problem, e.to_string())
+            .with_fix(FixId::InstallDdev, "Repair DDEV"),
     }
 }
 
@@ -532,8 +551,17 @@ pub fn engine_app(status: &EngineStatus) -> Option<EngineApp> {
 }
 
 /// Run a fix. Returns a short message to show the person.
-pub async fn apply(fix: FixId, ddev_override: Option<&str>) -> AppResult<String> {
+pub async fn apply(
+    app: &tauri::AppHandle,
+    fix: FixId,
+    ddev_override: Option<&str>,
+) -> AppResult<String> {
     match fix {
+        FixId::InstallDdev => {
+            let dir = crate::installer::tools_dir(app)?;
+            let version = crate::installer::install_ddev(app, &dir).await?;
+            Ok(format!("DDEV {version} is installed and ready."))
+        }
         FixId::StartEngine => start_engine().await,
         FixId::UseOtherPorts => {
             let bin = paths::resolve_ddev(ddev_override).ok_or(AppError::DdevNotFound)?;

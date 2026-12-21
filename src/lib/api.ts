@@ -98,7 +98,7 @@ export interface PackEntry {
   enabled: boolean;
 }
 
-export type FixId = "start-engine" | "use-other-ports" | "trust-https" | "retry" | "open-health";
+export type FixId = "start-engine" | "use-other-ports" | "trust-https" | "install-ddev" | "retry" | "open-health";
 export type Level = "ok" | "warning" | "problem" | "skipped";
 
 export interface Check {

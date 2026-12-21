@@ -8,11 +8,13 @@
     "start-engine": "Start Docker",
     "use-other-ports": "Use other ports",
     "trust-https": "Trust HTTPS",
+    "install-ddev": "Repair DDEV",
     retry: "Try again",
     "open-health": "Open Health",
   };
 
-  const starting = (fix: FixId) => fix === "start-engine" && fixer.engineStarting;
+  const starting = (fix: FixId) =>
+    (fix === "start-engine" && fixer.engineStarting) || (fix === "install-ddev" && fixer.installing !== null);
   let expanded = $state<number | null>(null);
   const visible = $derived(jobs.jobs.slice(0, 5));
 </script>
@@ -39,7 +41,9 @@
                 disabled={starting(job.explanation.fix)}
                 onclick={() => job.explanation?.fix && fixer.run(job.explanation.fix, job)}
               >
-                {starting(job.explanation.fix) ? "Starting Docker…" : fixLabels[job.explanation.fix]}
+                {starting(job.explanation.fix)
+                  ? (job.explanation.fix === "install-ddev" ? fixer.installing : "Starting Docker…")
+                  : fixLabels[job.explanation.fix]}
               </button>
             {/if}
           </div>

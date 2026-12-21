@@ -114,6 +114,7 @@
         runChecks(true);
       };
       await jobs.listen();
+      await fixer.listen();
       jobs.whenFinished((job) => {
         refresh();
         if (job.status === "failed") {

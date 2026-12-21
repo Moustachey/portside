@@ -7,6 +7,24 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Folder where Portside keeps tools it installed itself (DDEV, mkcert).
+static MANAGED_BIN: OnceLock<PathBuf> = OnceLock::new();
+
+/// Set once at startup.
+pub fn set_managed_bin(dir: PathBuf) {
+    let _ = MANAGED_BIN.set(dir);
+}
+
+pub fn managed_bin() -> Option<&'static Path> {
+    MANAGED_BIN.get().map(PathBuf::as_path)
+}
+
+/// True when Portside has installed its own copy of DDEV.
+pub fn has_managed_ddev() -> bool {
+    managed_bin().is_some_and(|d| is_executable(&d.join(format!("ddev{EXE_SUFFIX}"))))
+}
 
 #[cfg(windows)]
 const EXE_SUFFIX: &str = ".exe";
@@ -73,11 +91,24 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os(var).map(PathBuf::from)
 }
 
-/// The PATH to give child processes: the inherited PATH plus common install dirs.
+/// The PATH to give child processes: the inherited PATH plus common install
+/// dirs. If Portside installed DDEV itself, that copy comes first, so a
+/// repaired install wins over a broken one elsewhere.
 pub fn extended_path() -> OsString {
-    let mut parts: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
+    let mut parts: Vec<PathBuf> = Vec::new();
+    if has_managed_ddev() {
+        if let Some(d) = managed_bin() {
+            parts.push(d.to_path_buf());
+        }
+    }
+    for p in std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .unwrap_or_default()
+    {
+        if !parts.contains(&p) {
+            parts.push(p);
+        }
+    }
     for dir in extra_dirs() {
         if !parts.contains(&dir) {
             parts.push(dir);
@@ -94,7 +125,7 @@ pub fn find_executable(name: &str) -> Option<PathBuf> {
         .find(|candidate| is_executable(candidate))
 }
 
-fn is_executable(path: &Path) -> bool {
+pub fn is_executable(path: &Path) -> bool {
     match std::fs::metadata(path) {
         Ok(meta) if meta.is_file() => {
             #[cfg(unix)]

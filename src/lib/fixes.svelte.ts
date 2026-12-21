@@ -1,4 +1,5 @@
 // Runs fixes the person chooses, from Health, a failed job or a banner.
+import { listen } from "@tauri-apps/api/event";
 import { api, errorMessage, type FixId } from "./api";
 import { jobs, type Job } from "./jobs.svelte";
 
@@ -8,6 +9,37 @@ const ENGINE_TIMEOUT_MS = 180_000;
 class Fixer {
   /** True while Portside waits for Docker to come up. */
   engineStarting = $state(false);
+  /** Progress text while DDEV is being installed, e.g. "Downloading 42%". */
+  installing = $state<string | null>(null);
+
+  async listen() {
+    await listen<{ stage: string; received: number; total: number | null }>("install://progress", (e) => {
+      const { stage, received, total } = e.payload;
+      const pct = total ? ` ${Math.round((received / total) * 100)}%` : "";
+      const words: Record<string, string> = {
+        checking: "Checking…",
+        downloading: `Downloading${pct}`,
+        verifying: "Checking download…",
+        unpacking: "Setting up…",
+        done: "Finishing…",
+      };
+      if (this.installing !== null) this.installing = words[stage] ?? "Working…";
+    });
+  }
+
+  /** Download DDEV into Portside's tools folder. */
+  async installDdev() {
+    if (this.installing !== null) return;
+    this.installing = "Starting…";
+    try {
+      this.notify(await api.applyFix("install-ddev"));
+    } catch (e) {
+      this.notify(errorMessage(e));
+    } finally {
+      this.installing = null;
+      this.afterFix();
+    }
+  }
   /** Set by App: go to the Health page. */
   openHealth: () => void = () => {};
   /** Set by App: refresh sites and health after a fix. */
@@ -19,6 +51,7 @@ class Fixer {
     if (fix === "open-health") return this.openHealth();
     if (fix === "retry") return job && this.retry(job);
     if (fix === "start-engine") return this.startEngine();
+    if (fix === "install-ddev") return this.installDdev();
     try {
       this.notify(await api.applyFix(fix));
     } catch (e) {

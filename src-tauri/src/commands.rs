@@ -247,9 +247,13 @@ pub async fn run_doctor(state: State<'_, SettingsState>) -> AppResult<Vec<Check>
 
 /// Run a fix the person chose. Returns a message to show them.
 #[tauri::command]
-pub async fn apply_fix(state: State<'_, SettingsState>, fix: FixId) -> AppResult<String> {
+pub async fn apply_fix(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    fix: FixId,
+) -> AppResult<String> {
     let settings = current_settings(&state);
-    doctor::apply(fix, settings.ddev_path.as_deref()).await
+    doctor::apply(&app, fix, settings.ddev_path.as_deref()).await
 }
 
 fn effective_sites_folder(settings: &Settings) -> PathBuf {

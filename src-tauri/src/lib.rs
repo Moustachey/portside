@@ -5,6 +5,7 @@ mod ddev;
 mod doctor;
 mod engine;
 mod error;
+mod installer;
 mod logs;
 mod packs;
 mod paths;
@@ -33,6 +34,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle();
+            if let Ok(dir) = installer::tools_dir(handle) {
+                paths::set_managed_bin(dir);
+            }
             let settings = settings::load(handle);
             app.manage(SettingsState(Mutex::new(settings.clone())));
             app.manage(logs::LogStreams::default());

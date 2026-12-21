@@ -26,6 +26,13 @@ tokio = { version = "1", features = ["process", "io-util", "macros", "rt", "sync
 thiserror = "2"
 log = "0.4"
 fs2 = "0.4"
+# DDEV installer: same HTTP/TLS stack the updater plugin already uses.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.11"
+flate2 = "1"
+tar = "0.4"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.release]
 # Small, fast binaries (performance budget: installer <= 20 MB).

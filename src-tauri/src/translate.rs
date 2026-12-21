@@ -148,8 +148,8 @@ const RULES: &[Rule] = &[
             "binary not found",
         ],
         title: "DDEV is missing one of its parts",
-        detail: "Part of DDEV wasn't installed. Reinstall DDEV to fix this. Portside will repair it for you in a coming update.",
-        fix: None,
+        detail: "Part of DDEV wasn't installed. Portside can repair it for you.",
+        fix: Some(FixId::InstallDdev),
     },
     Rule {
         patterns: &[

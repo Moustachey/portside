@@ -13,9 +13,9 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Menu bar / system tray, light and dark themes, settings export and import
 - [x] Packs: optional features, all off by default
 - [x] Automatic updates from GitHub Releases
-- [ ] First-run setup that installs DDEV, HTTPS certificates and a container engine for you
+- [x] Install or repair DDEV for you (official release, checksum-verified, no password or terminal)
+- [ ] First-run setup that also sets up HTTPS certificates and a container engine for you
 - [ ] Trust HTTPS on macOS and Linux without a terminal
-- [ ] Repair a broken DDEV install automatically
 - [x] Live site logs (web server, PHP and database) with search
 - [ ] Built-in mail inbox (Mailpit)
 - [x] Remove a site, with a database backup first (files are always kept)

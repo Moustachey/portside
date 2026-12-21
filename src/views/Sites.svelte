@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import type { Action, EngineStatus, Project } from "../lib/api";
   import SiteCard from "../components/SiteCard.svelte";
   import JobPanel from "../components/JobPanel.svelte";
@@ -108,14 +107,14 @@
   {/if}
 
   {#if problem}
-    <div class="notice error card" role="alert">
-      <strong>Portside can't talk to DDEV.</strong>
-      <p>{problem}</p>
-      <p>
-        <button class="btn" onclick={() => openUrl("https://docs.ddev.com/en/stable/users/install/ddev-installation/")}>
-          How to install DDEV
+    <div class="notice info card" role="status">
+      <strong>Portside can't find DDEV yet.</strong>
+      <p>Portside can download and set it up for you. No password or terminal needed.</p>
+      <p class="row">
+        <button class="btn btn-primary" onclick={() => fixer.installDdev()} disabled={fixer.installing !== null}>
+          {fixer.installing ?? "Install DDEV"}
         </button>
-        <button class="btn" onclick={onRefresh}>Try again</button>
+        <button class="btn" onclick={onRefresh}>Check again</button>
       </p>
     </div>
   {:else if engine && !engine.running}
@@ -206,6 +205,10 @@
     display: flex;
     gap: var(--ps-space-2);
   }
+  .notice.info {
+    background: var(--ps-accent-soft);
+    border-color: var(--ps-accent);
+  }
   .notice.login {
     display: flex;
     justify-content: space-between;
@@ -221,10 +224,6 @@
   .notice.warning {
     background: var(--ps-warning-bg);
     border-color: var(--ps-paused);
-  }
-  .notice.error {
-    background: var(--ps-error-bg);
-    border-color: var(--ps-error);
   }
   .empty h2 {
     font-size: var(--ps-font-size-lg);

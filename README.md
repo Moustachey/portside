@@ -22,7 +22,7 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Settings export and import.
 - Automatic updates from GitHub Releases.
 
-For now, DDEV and a Docker provider need to be installed already. First-run setup will install and repair them for you, so you'll never need a terminal.
+Portside can install or repair DDEV for you (no password or terminal). For now a Docker provider needs to be installed already; first-run setup will handle that too.
 
 ## Principles
 
