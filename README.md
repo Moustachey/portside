@@ -11,7 +11,7 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Lists your existing DDEV projects with live status.
 - Start, stop, restart a site; start all / stop all / power off DDEV.
 - Open the site and Mailpit in **your default browser** (any browser), plus the admin area where a Pack adds one.
-- Open the project folder.
+- Open the project folder, follow live logs, or remove a site (database backed up first, files always kept).
 - "Copy as DDEV command" for every action, with streamed command output.
 - Health page: checks DDEV, Docker, web ports, disk space, site addresses and HTTPS, with fix buttons (for example, Start Docker), plus a recommended container engine for your computer.
 - When something fails, Portside explains why in plain English and offers a fix or Try again.

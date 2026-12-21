@@ -16,8 +16,10 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [ ] First-run setup that installs DDEV, HTTPS certificates and a container engine for you
 - [ ] Trust HTTPS on macOS and Linux without a terminal
 - [ ] Repair a broken DDEV install automatically
-- [ ] Logs and a built-in mail inbox (Mailpit)
-- [ ] Remove and rename sites (with a snapshot first)
+- [x] Live site logs (web server, PHP and database) with search
+- [ ] Built-in mail inbox (Mailpit)
+- [x] Remove a site, with a database backup first (files are always kept)
+- [ ] Rename sites
 - [ ] Remember admin logins in the system keychain, with one-click admin login
 - [ ] Signed installers for macOS, Windows and Linux
 

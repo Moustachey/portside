@@ -9,6 +9,7 @@ use crate::ddev::{self, Action, JobStarted, Project};
 use crate::doctor::{self, Check, FixId};
 use crate::engine::{self, EngineStatus};
 use crate::error::{AppError, AppResult};
+use crate::logs::{self, LogService, LogStreams};
 use crate::packs::{self, PackEntry, StarterDef, StarterInfo};
 use crate::paths;
 use crate::recommend::{self, Inputs, Recommendation, Usage};
@@ -431,4 +432,34 @@ pub async fn resume_site(
     let bin = ddev_binary(&state)?;
     let preview = sites::preview(&steps, login.as_ref().map(|l| l.password.as_str()));
     ddev::spawn_steps(&app, bin, steps, preview)
+}
+
+/// Follow a site's logs. Lines arrive as `logs://line` events.
+#[tauri::command]
+pub async fn start_logs(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    streams: State<'_, LogStreams>,
+    name: String,
+    service: LogService,
+) -> AppResult<u64> {
+    let bin = ddev_binary(&state)?;
+    streams.start(&app, &bin, logs::args(&name, service)?)
+}
+
+#[tauri::command]
+pub fn stop_logs(streams: State<LogStreams>, stream_id: u64) {
+    streams.stop(stream_id);
+}
+
+/// Remove a site from DDEV. Its files stay where they are.
+#[tauri::command]
+pub async fn remove_site(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    keep_backup: bool,
+) -> AppResult<JobStarted> {
+    let bin = ddev_binary(&state)?;
+    ddev::spawn_job(&app, bin, logs::remove_args(&name, keep_backup)?)
 }

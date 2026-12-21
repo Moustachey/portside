@@ -5,6 +5,7 @@ mod ddev;
 mod doctor;
 mod engine;
 mod error;
+mod logs;
 mod packs;
 mod paths;
 mod process;
@@ -34,6 +35,7 @@ pub fn run() {
             let handle = app.handle();
             let settings = settings::load(handle);
             app.manage(SettingsState(Mutex::new(settings.clone())));
+            app.manage(logs::LogStreams::default());
             // A missing tray (e.g. a Linux desktop without tray support) must
             // never stop Portside starting: fall back to a normal window.
             if let Err(e) = shell::build_tray(handle) {
@@ -65,6 +67,9 @@ pub fn run() {
             commands::resume_site,
             commands::list_starters,
             commands::admin_links,
+            commands::start_logs,
+            commands::stop_logs,
+            commands::remove_site,
             commands::apply_fix,
             commands::list_packs,
             commands::set_pack_enabled,

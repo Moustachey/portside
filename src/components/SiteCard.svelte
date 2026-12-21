@@ -5,6 +5,9 @@
   import { jobs } from "../lib/jobs.svelte";
   import StatusBadge from "./StatusBadge.svelte";
   import CopyCommand from "./CopyCommand.svelte";
+  import LogsDialog from "./LogsDialog.svelte";
+  import RemoveSiteDialog from "./RemoveSiteDialog.svelte";
+  import { tick } from "svelte";
   import { projectTypeLabel } from "../lib/labels";
 
   let {
@@ -50,6 +53,50 @@
   let login = $state<SiteLogin | null>(null);
   $effect(() => {
     api.siteLogin(project.name).then((l) => (login = l)).catch(() => (login = null));
+  });
+
+  // "More" menu: keyboard friendly, closes on Escape or a click elsewhere.
+  let menuOpen = $state(false);
+  let showLogs = $state(false);
+  let showRemove = $state(false);
+  let menu = $state<HTMLDivElement>();
+  let moreButton = $state<HTMLButtonElement>();
+
+  const items = () => [...(menu?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+
+  async function openMenu() {
+    menuOpen = true;
+    await tick();
+    items()[0]?.focus();
+  }
+
+  function choose(action: () => void) {
+    menuOpen = false;
+    action();
+  }
+
+  function menuKeys(e: KeyboardEvent) {
+    const list = items();
+    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "Escape") {
+      menuOpen = false;
+      moreButton?.focus();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      list[(i + 1) % list.length]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      list[(i - 1 + list.length) % list.length]?.focus();
+    }
+  }
+
+  $effect(() => {
+    if (!menuOpen) return;
+    const close = (e: MouseEvent) => {
+      if (!menu?.contains(e.target as Node) && e.target !== moreButton) menuOpen = false;
+    };
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
   });
 
   let passwordCopied = $state(false);
@@ -105,7 +152,35 @@
       <button class="btn" onclick={() => open(mailUrl)} disabled={!running}>Mail</button>
     {/if}
     <button class="btn" onclick={openFolder}>Folder</button>
+    <div class="more">
+      <button
+        class="btn"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        aria-label="More actions for {project.name}"
+        onclick={() => (menuOpen = !menuOpen)}
+        onkeydown={(e) => e.key === "ArrowDown" && openMenu()}
+        bind:this={moreButton}>More</button
+      >
+      {#if menuOpen}
+        <div class="menu card" role="menu" tabindex="-1" bind:this={menu} onkeydown={menuKeys}>
+          <button role="menuitem" onclick={() => choose(() => (showLogs = true))} disabled={!running}>
+            Logs…
+          </button>
+          <button role="menuitem" class="danger" onclick={() => choose(() => (showRemove = true))} disabled={busy}>
+            Remove site…
+          </button>
+        </div>
+      {/if}
+    </div>
   </div>
+
+  {#if showLogs}
+    <LogsDialog name={project.name} onClose={() => (showLogs = false)} />
+  {/if}
+  {#if showRemove}
+    <RemoveSiteDialog {project} {onError} onClose={() => (showRemove = false)} />
+  {/if}
 
   {#if lastCommand}
     <footer><CopyCommand command={lastCommand} /></footer>
@@ -113,6 +188,39 @@
 </article>
 
 <style>
+  .more {
+    position: relative;
+  }
+  .menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 10;
+    min-width: 170px;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    box-shadow: var(--ps-shadow);
+  }
+  .menu button {
+    text-align: left;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: var(--ps-radius-sm);
+    background: none;
+    cursor: pointer;
+  }
+  .menu button:hover:not(:disabled),
+  .menu button:focus-visible {
+    background: var(--ps-surface-2);
+  }
+  .menu button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .menu .danger {
+    color: var(--ps-error);
+  }
   .site {
     padding: var(--ps-space-4);
     display: flex;

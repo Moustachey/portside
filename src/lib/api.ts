@@ -119,6 +119,8 @@ export interface Explanation {
 /** "php", "static", or a Pack starter key like "pack-id/starter-id". */
 export type SiteTemplate = string;
 
+export type LogService = "web" | "db";
+
 export interface StarterInfo {
   key: string;
   label: string;
@@ -157,6 +159,9 @@ export const api = {
   adminLinks: () => invoke<Record<string, string>>("admin_links"),
   addExistingSite: (folder: string) => invoke<JobStarted>("add_existing_site", { folder }),
   siteLogin: (name: string) => invoke<SiteLogin | null>("site_login", { name }),
+  startLogs: (name: string, service: LogService) => invoke<number>("start_logs", { name, service }),
+  stopLogs: (streamId: number) => invoke<void>("stop_logs", { streamId }),
+  removeSite: (name: string, keepBackup: boolean) => invoke<JobStarted>("remove_site", { name, keepBackup }),
   runDoctor: () => invoke<Check[]>("run_doctor"),
   applyFix: (fix: FixId) => invoke<string>("apply_fix", { fix }),
   listPacks: () => invoke<PackEntry[]>("list_packs"),

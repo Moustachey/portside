@@ -82,6 +82,17 @@ button {
   filter: brightness(1.08);
 }
 
+.btn-danger {
+  background: var(--ps-error);
+  border-color: var(--ps-error);
+  color: #fff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--ps-error);
+  filter: brightness(1.08);
+}
+
 .btn-ghost {
   border-color: transparent;
   background: transparent;
