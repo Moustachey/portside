@@ -1,0 +1,63 @@
+// Runs fixes the person chooses, from Health, a failed job or a banner.
+import { api, errorMessage, type Action, type FixId } from "./api";
+import { jobs, type Job } from "./jobs.svelte";
+
+const ENGINE_POLL_MS = 3000;
+const ENGINE_TIMEOUT_MS = 180_000;
+
+class Fixer {
+  /** True while Portside waits for Docker to come up. */
+  engineStarting = $state(false);
+  /** Set by App: go to the Health page. */
+  openHealth: () => void = () => {};
+  /** Set by App: refresh sites and health after a fix. */
+  afterFix: () => void = () => {};
+  /** Set by App: show a short message. */
+  notify: (msg: string) => void = () => {};
+
+  async run(fix: FixId, job?: Job) {
+    if (fix === "open-health") return this.openHealth();
+    if (fix === "retry") return job && this.retry(job);
+    if (fix === "start-engine") return this.startEngine();
+    try {
+      this.notify(await api.applyFix(fix));
+    } catch (e) {
+      this.notify(errorMessage(e));
+    }
+    this.afterFix();
+  }
+
+  async retry(job: Job) {
+    try {
+      const started = await api.runAction(job.action as Action, job.project);
+      jobs.add(started, job.title, job.action, job.project);
+    } catch (e) {
+      this.notify(errorMessage(e));
+    }
+  }
+
+  /** Start the Docker app, then wait until it answers. */
+  async startEngine() {
+    if (this.engineStarting) return;
+    this.engineStarting = true;
+    try {
+      this.notify(await api.applyFix("start-engine"));
+      const until = Date.now() + ENGINE_TIMEOUT_MS;
+      while (Date.now() < until) {
+        await new Promise((r) => setTimeout(r, ENGINE_POLL_MS));
+        if ((await api.engineStatus()).running) {
+          this.notify("Docker is running.");
+          return;
+        }
+      }
+      this.notify("Docker is taking a long time to start. Check its window for a message, then try again.");
+    } catch (e) {
+      this.notify(errorMessage(e));
+    } finally {
+      this.engineStarting = false;
+      this.afterFix();
+    }
+  }
+}
+
+export const fixer = new Fixer();

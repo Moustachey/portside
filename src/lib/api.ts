@@ -97,6 +97,24 @@ export interface PackEntry {
   enabled: boolean;
 }
 
+export type FixId = "start-engine" | "use-other-ports" | "trust-https" | "retry" | "open-health";
+export type Level = "ok" | "warning" | "problem" | "skipped";
+
+export interface Check {
+  id: string;
+  title: string;
+  level: Level;
+  detail: string;
+  fix: FixId | null;
+  fixLabel: string | null;
+}
+
+export interface Explanation {
+  title: string;
+  detail: string;
+  fix: FixId | null;
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   getSettings: () => invoke<Settings>("get_settings"),
@@ -106,6 +124,8 @@ export const api = {
   ddevInfo: () => invoke<DdevInfo>("ddev_info"),
   engineStatus: () => invoke<EngineStatus>("engine_status"),
   engineRecommendation: (usage: Usage) => invoke<Recommendation>("engine_recommendation", { usage }),
+  runDoctor: () => invoke<Check[]>("run_doctor"),
+  applyFix: (fix: FixId) => invoke<string>("apply_fix", { fix }),
   listPacks: () => invoke<PackEntry[]>("list_packs"),
   setPackEnabled: (id: string, enabled: boolean) => invoke<PackEntry[]>("set_pack_enabled", { id, enabled }),
   openPacksFolder: () => invoke<void>("open_packs_folder"),

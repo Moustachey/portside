@@ -1,0 +1,818 @@
+//! Doctor: health checks with fixes in one click.
+//!
+//! Every check returns a plain-English result. Where Portside can safely
+//! fix the problem itself, the check names a fix that the UI shows as a
+//! button. Nothing here changes the computer unless the person presses it.
+
+use serde::{Deserialize, Serialize};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::engine::{self, EngineStatus};
+use crate::error::{AppError, AppResult};
+use crate::{ddev, paths, process};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FixId {
+    /// Open or start the installed Docker app.
+    StartEngine,
+    /// Move DDEV's router to ports 8080/8443 when 80/443 are taken.
+    UseOtherPorts,
+    /// Trust DDEV's local HTTPS certificates (Windows only for now).
+    TrustHttps,
+    /// UI only: run the failed action again.
+    Retry,
+    /// UI only: open the Health page.
+    OpenHealth,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Level {
+    Ok,
+    Warning,
+    Problem,
+    /// Couldn't be checked (for example, offline). Not shown as a fault.
+    Skipped,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Check {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub level: Level,
+    pub detail: String,
+    pub fix: Option<FixId>,
+    /// Button text for the fix.
+    pub fix_label: Option<String>,
+}
+
+impl Check {
+    fn new(id: &'static str, title: &'static str, level: Level, detail: impl Into<String>) -> Self {
+        Self {
+            id,
+            title,
+            level,
+            detail: detail.into(),
+            fix: None,
+            fix_label: None,
+        }
+    }
+    fn with_fix(mut self, fix: FixId, label: impl Into<String>) -> Self {
+        self.fix = Some(fix);
+        self.fix_label = Some(label.into());
+        self
+    }
+}
+
+/// Run every check. Independent checks run at the same time.
+pub async fn run(ddev_override: Option<&str>) -> Vec<Check> {
+    let ddev_bin = paths::resolve_ddev(ddev_override);
+    let (ddev_check, engine, ports, disk, dns, https) = tokio::join!(
+        check_ddev(ddev_bin.clone()),
+        engine::status(),
+        check_ports(),
+        tokio::task::spawn_blocking(check_disk),
+        tokio::task::spawn_blocking(check_dns),
+        check_https(),
+    );
+    let mut checks = vec![ddev_check, check_engine(&engine)];
+    checks.extend(ports);
+    checks.push(disk.unwrap_or_else(|_| skipped("disk", "Disk space")));
+    checks.push(dns.unwrap_or_else(|_| skipped("dns", "Site addresses")));
+    checks.push(https);
+    checks
+}
+
+fn skipped(id: &'static str, title: &'static str) -> Check {
+    Check::new(id, title, Level::Skipped, "Portside couldn't check this.")
+}
+
+async fn check_ddev(bin: Option<PathBuf>) -> Check {
+    let title = "DDEV";
+    let Some(bin) = bin else {
+        return Check::new(
+            "ddev",
+            title,
+            Level::Problem,
+            "DDEV isn't installed, or Portside can't find it. Portside will install it for you in a coming update.",
+        );
+    };
+    match ddev::version(&bin).await {
+        Ok(v) => {
+            let version = v
+                .get("DDEV version")
+                .and_then(|x| x.as_str())
+                .unwrap_or("unknown version")
+                .to_string();
+            Check::new(
+                "ddev",
+                title,
+                Level::Ok,
+                format!("DDEV {version} is installed."),
+            )
+        }
+        Err(e) => Check::new("ddev", title, Level::Problem, e.to_string()),
+    }
+}
+
+fn check_engine(status: &EngineStatus) -> Check {
+    let title = "Docker";
+    if status.running {
+        let v = status.server_version.as_deref().unwrap_or("?");
+        let ctx = status.context.as_deref().unwrap_or("default");
+        return Check::new(
+            "engine",
+            title,
+            Level::Ok,
+            format!("Running (version {v}, context \"{ctx}\")."),
+        );
+    }
+    let detail = status
+        .problem
+        .clone()
+        .unwrap_or_else(|| "Docker isn't running.".into());
+    let check = Check::new("engine", title, Level::Problem, detail);
+    match engine_app(status) {
+        Some(app) => check.with_fix(FixId::StartEngine, format!("Start {}", app.name())),
+        None => check,
+    }
+}
+
+// ---------------------------------------------------------------- ports
+
+/// Process names that mean "DDEV's own router is on this port".
+const DOCKER_OWNERS: &[&str] = &[
+    "docker",
+    "com.docker",
+    "vpnkit",
+    "orbstack",
+    "orb",
+    "limactl",
+    "lima",
+    "colima",
+    "ssh",
+    "rancher",
+    "wslrelay",
+    "podman",
+    "gvproxy",
+];
+
+/// What a port is doing, for one port.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PortUse {
+    Free,
+    /// Used by Docker (DDEV's router). Fine.
+    Docker(String),
+    /// Used by another app; the name if we could find it.
+    Other(Option<String>),
+}
+
+pub fn classify(owner: Option<&str>) -> PortUse {
+    match owner {
+        Some(name) => {
+            let lower = name.to_lowercase();
+            if DOCKER_OWNERS.iter().any(|d| lower.contains(d)) {
+                PortUse::Docker(name.to_string())
+            } else {
+                PortUse::Other(Some(name.to_string()))
+            }
+        }
+        None => PortUse::Other(None),
+    }
+}
+
+/// Ports published by DDEV's router container, as Docker reports them
+/// (e.g. "0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp"). On Linux the router's
+/// helper runs as root, so `lsof` can't name it; this fills that gap.
+async fn router_ports() -> String {
+    let Some(docker) = paths::find_executable("docker") else {
+        return String::new();
+    };
+    process::capture(
+        &docker,
+        &[
+            "ps",
+            "--filter",
+            "name=ddev-router",
+            "--format",
+            "{{.Ports}}",
+        ],
+    )
+    .await
+    .map(|o| o.stdout)
+    .unwrap_or_default()
+}
+
+pub fn router_has_port(ports: &str, port: u16) -> bool {
+    ports.contains(&format!(":{port}->"))
+}
+
+/// The router ports DDEV is set to use, from its global config.
+/// Defaults to 80 and 443.
+pub fn configured_ports(global_config: &str) -> (u16, u16) {
+    let read = |key: &str, default: u16| {
+        global_config
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+            .find_map(|l| l.strip_prefix(key))
+            .and_then(|v| {
+                v.trim_start_matches(':')
+                    .trim()
+                    .trim_matches('"')
+                    .parse()
+                    .ok()
+            })
+            .unwrap_or(default)
+    };
+    (read("router_http_port", 80), read("router_https_port", 443))
+}
+
+fn ddev_global_config() -> String {
+    let dir = std::env::var_os("DDEV_GLOBAL_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".ddev"));
+    std::fs::read_to_string(dir.join("global_config.yaml")).unwrap_or_default()
+}
+
+async fn check_ports() -> Vec<Check> {
+    let router = router_ports().await;
+    let (http, https) = configured_ports(&ddev_global_config());
+    let mut out = Vec::new();
+    for (id, title, port) in [
+        ("port-http", "Web port", http),
+        ("port-https", "Secure web port", https),
+    ] {
+        let in_use = tokio::task::spawn_blocking(move || port_in_use(port))
+            .await
+            .unwrap_or(false);
+        let usage = if in_use && router_has_port(&router, port) {
+            PortUse::Docker("ddev-router".into())
+        } else if in_use {
+            classify(port_owner(port).await.as_deref())
+        } else {
+            PortUse::Free
+        };
+        out.push(port_check(id, title, port, usage));
+    }
+    out
+}
+
+fn port_check(id: &'static str, title: &'static str, port: u16, usage: PortUse) -> Check {
+    match usage {
+        PortUse::Free => Check::new(
+            id,
+            title,
+            Level::Ok,
+            format!("Port {port} is free for your sites."),
+        ),
+        PortUse::Docker(_) => Check::new(
+            id,
+            title,
+            Level::Ok,
+            format!("Port {port} is being used by DDEV, as expected."),
+        ),
+        PortUse::Other(name) => {
+            let who = name
+                .map(|n| format!("\"{n}\""))
+                .unwrap_or_else(|| "another app".into());
+            if port == 80 || port == 443 {
+                Check::new(
+                    id,
+                    title,
+                    Level::Problem,
+                    format!(
+                        "Port {port} is being used by {who}. Quit that app, or let your sites use ports 8080 and 8443 instead (site addresses will include the port number)."
+                    ),
+                )
+                .with_fix(FixId::UseOtherPorts, "Use ports 8080 and 8443")
+            } else {
+                Check::new(
+                    id,
+                    title,
+                    Level::Problem,
+                    format!("Port {port} is being used by {who}. Quit that app so your sites can start."),
+                )
+            }
+        }
+    }
+}
+
+fn port_in_use(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok()
+}
+
+/// Name of the process listening on `port`, if the OS will tell us.
+async fn port_owner(port: u16) -> Option<String> {
+    #[cfg(unix)]
+    {
+        let lsof = paths::find_executable("lsof")
+            .or_else(|| Some(PathBuf::from("/usr/sbin/lsof")).filter(|p| p.exists()))?;
+        let arg = format!("-iTCP:{port}");
+        let out = process::capture(&lsof, &["-nP", &arg, "-sTCP:LISTEN", "-Fc"])
+            .await
+            .ok()?;
+        parse_lsof(&out.stdout)
+    }
+    #[cfg(windows)]
+    {
+        let netstat = PathBuf::from(r"C:\Windows\System32\NETSTAT.EXE");
+        let out = process::capture(&netstat, &["-ano", "-p", "TCP"])
+            .await
+            .ok()?;
+        let pid = parse_netstat_pid(&out.stdout, port)?;
+        let tasklist = PathBuf::from(r"C:\Windows\System32\tasklist.exe");
+        let filter = format!("PID eq {pid}");
+        let out = process::capture(&tasklist, &["/FI", &filter, "/FO", "CSV", "/NH"])
+            .await
+            .ok()?;
+        out.stdout
+            .split(',')
+            .next()
+            .map(|s| s.trim_matches('"').trim().to_string())
+            .filter(|s| !s.is_empty() && !s.starts_with("INFO"))
+    }
+}
+
+/// `lsof -Fc` prints lines like `p123` and `cnginx`. Take the first command.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn parse_lsof(out: &str) -> Option<String> {
+    out.lines()
+        .find_map(|l| l.strip_prefix('c'))
+        .map(str::to_string)
+        .filter(|s| !s.is_empty())
+}
+
+/// Find the PID listening on `port` in `netstat -ano` output.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_netstat_pid(out: &str, port: u16) -> Option<u32> {
+    let suffix = format!(":{port}");
+    out.lines().find_map(|line| {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() >= 5
+            && cols[0].eq_ignore_ascii_case("TCP")
+            && cols[1].ends_with(&suffix)
+            && cols[3].eq_ignore_ascii_case("LISTENING")
+        {
+            cols[4].parse().ok()
+        } else {
+            None
+        }
+    })
+}
+
+// ---------------------------------------------------------------- disk
+
+const DISK_PROBLEM_GB: u64 = 5;
+const DISK_WARNING_GB: u64 = 15;
+
+pub fn disk_level(free_gb: u64) -> Level {
+    if free_gb < DISK_PROBLEM_GB {
+        Level::Problem
+    } else if free_gb < DISK_WARNING_GB {
+        Level::Warning
+    } else {
+        Level::Ok
+    }
+}
+
+fn check_disk() -> Check {
+    let home = home_dir();
+    let Ok(bytes) = fs2::available_space(&home) else {
+        return skipped("disk", "Disk space");
+    };
+    let gb = bytes / 1_000_000_000;
+    let level = disk_level(gb);
+    let detail = match level {
+        Level::Ok => format!("{gb} GB free."),
+        Level::Warning => format!("{gb} GB free. Sites and their databases can use a lot of space, so keep at least {DISK_WARNING_GB} GB free."),
+        _ => format!("Only {gb} GB free. Sites may fail to start. Free up some space."),
+    };
+    Check::new("disk", "Disk space", level, detail)
+}
+
+fn home_dir() -> PathBuf {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+// ---------------------------------------------------------------- DNS
+
+fn resolves_to_loopback(host: &str) -> Option<bool> {
+    let addrs: Vec<SocketAddr> = (host, 80).to_socket_addrs().ok()?.collect();
+    Some(addrs.iter().any(|a| a.ip().is_loopback()))
+}
+
+fn check_dns() -> Check {
+    let title = "Site addresses";
+    match resolves_to_loopback("portside-check.ddev.site") {
+        Some(true) => Check::new("dns", title, Level::Ok, "Addresses like mysite.ddev.site work on this network."),
+        Some(false) => Check::new(
+            "dns",
+            title,
+            Level::Warning,
+            "Your network sends .ddev.site addresses somewhere else. DDEV will add each site to your computer's hosts file instead, which asks for your password.",
+        ),
+        None => {
+            // Can't resolve anything at all: probably offline.
+            if resolves_to_loopback("github.com").is_none() {
+                Check::new("dns", title, Level::Skipped, "You seem to be offline, so this couldn't be checked. Sites still work offline.")
+            } else {
+                Check::new(
+                    "dns",
+                    title,
+                    Level::Warning,
+                    "Your network blocks .ddev.site addresses (often a router or DNS filter). DDEV will add each site to your computer's hosts file instead, which asks for your password.",
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- HTTPS
+
+async fn check_https() -> Check {
+    let title = "HTTPS certificates";
+    let Some(mkcert) = paths::find_executable("mkcert") else {
+        return Check::new(
+            "https",
+            title,
+            Level::Warning,
+            "HTTPS isn't set up yet, so browsers will show a security warning for your sites. Portside will set this up for you in a coming update.",
+        );
+    };
+    let caroot = match process::capture(&mkcert, &["-CAROOT"]).await {
+        Ok(out) if out.success => PathBuf::from(out.stdout.trim()),
+        _ => return skipped("https", title),
+    };
+    if caroot.join("rootCA.pem").exists() {
+        return Check::new(
+            "https",
+            title,
+            Level::Ok,
+            "Your sites use trusted HTTPS certificates.",
+        );
+    }
+    let check = Check::new(
+        "https",
+        title,
+        Level::Warning,
+        "HTTPS isn't trusted yet, so browsers will show a security warning for your sites.",
+    );
+    if cfg!(windows) {
+        check.with_fix(FixId::TrustHttps, "Trust HTTPS")
+    } else {
+        check
+    }
+}
+
+// ---------------------------------------------------------------- fixes
+
+/// A Docker app Portside knows how to start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineApp {
+    OrbStack,
+    DockerDesktop,
+    RancherDesktop,
+    Colima,
+    DockerEngine,
+}
+
+impl EngineApp {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OrbStack => "OrbStack",
+            Self::DockerDesktop => "Docker Desktop",
+            Self::RancherDesktop => "Rancher Desktop",
+            Self::Colima => "Colima",
+            Self::DockerEngine => "Docker",
+        }
+    }
+}
+
+/// Pick which installed app to start, preferring the active Docker context.
+pub fn engine_app(status: &EngineStatus) -> Option<EngineApp> {
+    let has = |n: &str| status.providers_installed.iter().any(|p| p == n);
+    let ctx = status.context.as_deref().unwrap_or("").to_lowercase();
+    let preferred = if ctx.contains("orbstack") {
+        Some(EngineApp::OrbStack)
+    } else if ctx.contains("colima") {
+        Some(EngineApp::Colima)
+    } else if ctx.contains("rancher") {
+        Some(EngineApp::RancherDesktop)
+    } else if ctx.starts_with("desktop") {
+        Some(EngineApp::DockerDesktop)
+    } else {
+        None
+    };
+    let installed = |a: EngineApp| match a {
+        EngineApp::OrbStack => has("OrbStack"),
+        EngineApp::DockerDesktop => has("Docker Desktop"),
+        EngineApp::RancherDesktop => has("Rancher Desktop"),
+        EngineApp::Colima => has("Colima"),
+        EngineApp::DockerEngine => has("Docker Engine"),
+    };
+    preferred.filter(|a| installed(*a)).or_else(|| {
+        [
+            EngineApp::OrbStack,
+            EngineApp::DockerDesktop,
+            EngineApp::RancherDesktop,
+            EngineApp::Colima,
+            EngineApp::DockerEngine,
+        ]
+        .into_iter()
+        .find(|a| installed(*a))
+    })
+}
+
+/// Run a fix. Returns a short message to show the person.
+pub async fn apply(fix: FixId, ddev_override: Option<&str>) -> AppResult<String> {
+    match fix {
+        FixId::StartEngine => start_engine().await,
+        FixId::UseOtherPorts => {
+            let bin = paths::resolve_ddev(ddev_override).ok_or(AppError::DdevNotFound)?;
+            let out = process::capture(
+                &bin,
+                &[
+                    "config",
+                    "global",
+                    "--router-http-port=8080",
+                    "--router-https-port=8443",
+                ],
+            )
+            .await?;
+            if out.success {
+                Ok("Done. Restart your sites to use ports 8080 and 8443.".into())
+            } else {
+                Err(AppError::Fix(first_line(&out.stderr)))
+            }
+        }
+        FixId::TrustHttps => {
+            let mkcert = paths::find_executable("mkcert")
+                .ok_or_else(|| AppError::Fix("mkcert isn't installed.".into()))?;
+            let out = process::capture(&mkcert, &["-install"]).await?;
+            if out.success {
+                Ok("HTTPS is now trusted. Restart your browser to see the change.".into())
+            } else {
+                Err(AppError::Fix(first_line(&out.stderr)))
+            }
+        }
+        FixId::Retry | FixId::OpenHealth => Err(AppError::Fix(
+            "This fix is handled by the app window.".into(),
+        )),
+    }
+}
+
+fn first_line(s: &str) -> String {
+    s.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("The fix didn't work.")
+        .to_string()
+}
+
+async fn start_engine() -> AppResult<String> {
+    let status = engine::status().await;
+    if status.running {
+        return Ok("Docker is already running.".into());
+    }
+    let app = engine_app(&status).ok_or_else(|| {
+        AppError::Fix("No Docker app is installed yet. Portside will be able to install one for you in a coming update.".into())
+    })?;
+    launch(app).await?;
+    Ok(format!("Starting {}. This can take a minute.", app.name()))
+}
+
+/// Start the app. Desktop apps (Docker Desktop on Windows) keep running,
+/// so Portside doesn't wait for them. Launchers that finish (`open`,
+/// `colima start`, a password window) are waited for, so a failure or a
+/// cancelled password prompt is reported straight away.
+async fn launch(app: EngineApp) -> AppResult<()> {
+    let (program, args) = launch_command(app)?;
+    let mut cmd = process::command(&program);
+    cmd.args(&args);
+    if cfg!(windows) {
+        cmd.kill_on_drop(false);
+        let mut child = cmd.spawn()?;
+        tauri::async_runtime::spawn(async move {
+            let _ = child.wait().await;
+        });
+        return Ok(());
+    }
+    let out = cmd.output().await?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr);
+        Err(AppError::Fix(match out.status.code() {
+            // pkexec: 126 = cancelled, 127 = not authorised.
+            Some(126) | Some(127) => format!(
+                "{} wasn't started because the password window was closed.",
+                app.name()
+            ),
+            _ => format!("{} couldn't be started: {}", app.name(), first_line(&err)),
+        }))
+    }
+}
+
+fn launch_command(app: EngineApp) -> AppResult<(PathBuf, Vec<String>)> {
+    let unsupported = || {
+        AppError::Fix(format!(
+            "Portside can't start {} on this system yet. Open it yourself.",
+            app.name()
+        ))
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let open = PathBuf::from("/usr/bin/open");
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        match app {
+            EngineApp::OrbStack => Ok((open, s(&["-g", "-a", "OrbStack"]))),
+            EngineApp::DockerDesktop => Ok((open, s(&["-g", "-a", "Docker"]))),
+            EngineApp::RancherDesktop => Ok((open, s(&["-g", "-a", "Rancher Desktop"]))),
+            EngineApp::Colima => Ok((
+                paths::find_executable("colima").ok_or_else(unsupported)?,
+                s(&["start"]),
+            )),
+            EngineApp::DockerEngine => Err(unsupported()),
+        }
+    }
+    #[cfg(windows)]
+    {
+        let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+        match app {
+            EngineApp::DockerDesktop => Ok((
+                env("ProgramFiles")
+                    .ok_or_else(unsupported)?
+                    .join(r"Docker\Docker\Docker Desktop.exe"),
+                vec![],
+            )),
+            EngineApp::RancherDesktop => Ok((
+                env("LOCALAPPDATA")
+                    .ok_or_else(unsupported)?
+                    .join(r"Programs\Rancher Desktop\Rancher Desktop.exe"),
+                vec![],
+            )),
+            _ => Err(unsupported()),
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        match app {
+            // pkexec shows the desktop's own password window, no terminal.
+            EngineApp::DockerEngine => {
+                let pkexec = paths::find_executable("pkexec").ok_or_else(unsupported)?;
+                let systemctl = paths::find_executable("systemctl").ok_or_else(unsupported)?;
+                Ok((
+                    pkexec,
+                    vec![
+                        systemctl.display().to_string(),
+                        "start".into(),
+                        "docker".into(),
+                    ],
+                ))
+            }
+            EngineApp::DockerDesktop => Ok((
+                paths::find_executable("systemctl").ok_or_else(unsupported)?,
+                s(&["--user", "start", "docker-desktop"]),
+            )),
+            EngineApp::Colima => Ok((
+                paths::find_executable("colima").ok_or_else(unsupported)?,
+                s(&["start"]),
+            )),
+            _ => Err(unsupported()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(ctx: Option<&str>, providers: &[&str]) -> EngineStatus {
+        EngineStatus {
+            docker_cli: Some("docker".into()),
+            running: false,
+            server_version: None,
+            context: ctx.map(Into::into),
+            providers_installed: providers.iter().map(|s| s.to_string()).collect(),
+            problem: None,
+        }
+    }
+
+    #[test]
+    fn engine_app_prefers_active_context() {
+        let s = status(Some("desktop-linux"), &["OrbStack", "Docker Desktop"]);
+        assert_eq!(engine_app(&s), Some(EngineApp::DockerDesktop));
+        let s = status(Some("orbstack"), &["OrbStack", "Docker Desktop"]);
+        assert_eq!(engine_app(&s), Some(EngineApp::OrbStack));
+    }
+
+    #[test]
+    fn engine_app_falls_back_to_installed() {
+        let s = status(Some("default"), &["Docker Engine"]);
+        assert_eq!(engine_app(&s), Some(EngineApp::DockerEngine));
+        let s = status(Some("orbstack"), &["Colima"]);
+        assert_eq!(
+            engine_app(&s),
+            Some(EngineApp::Colima),
+            "context app not installed"
+        );
+        assert_eq!(engine_app(&status(None, &["WSL"])), None);
+    }
+
+    #[test]
+    fn engine_check_offers_fix_only_when_possible() {
+        let c = check_engine(&status(None, &["OrbStack"]));
+        assert_eq!(c.level, Level::Problem);
+        assert_eq!(c.fix, Some(FixId::StartEngine));
+        assert_eq!(c.fix_label.as_deref(), Some("Start OrbStack"));
+        assert_eq!(check_engine(&status(None, &[])).fix, None);
+    }
+
+    #[test]
+    fn port_owners() {
+        assert!(matches!(
+            classify(Some("com.docker.backend")),
+            PortUse::Docker(_)
+        ));
+        assert!(matches!(
+            classify(Some("OrbStack Helper")),
+            PortUse::Docker(_)
+        ));
+        assert!(matches!(classify(Some("wslrelay.exe")), PortUse::Docker(_)));
+        assert_eq!(
+            classify(Some("httpd")),
+            PortUse::Other(Some("httpd".into()))
+        );
+        assert_eq!(classify(None), PortUse::Other(None));
+
+        let c = port_check("port-http", "Web port", 80, classify(Some("nginx")));
+        assert_eq!(c.level, Level::Problem);
+        assert!(c.detail.contains("\"nginx\""));
+        assert_eq!(c.fix, Some(FixId::UseOtherPorts));
+        assert_eq!(port_check("p", "t", 80, PortUse::Free).level, Level::Ok);
+    }
+
+    #[test]
+    fn parse_lsof_and_netstat() {
+        assert_eq!(
+            parse_lsof("p123\ncnginx\np456\nchttpd\n"),
+            Some("nginx".into())
+        );
+        assert_eq!(parse_lsof(""), None);
+        let netstat = "\nActive Connections\n\n  Proto  Local Address          Foreign Address        State           PID\n  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1000\n  TCP    0.0.0.0:80             0.0.0.0:0              LISTENING       4\n  TCP    127.0.0.1:8080         0.0.0.0:0              LISTENING       77\n";
+        assert_eq!(parse_netstat_pid(netstat, 80), Some(4));
+        assert_eq!(parse_netstat_pid(netstat, 443), None);
+        assert_eq!(parse_netstat_pid(netstat, 8080), Some(77));
+    }
+
+    #[test]
+    fn router_ports_detected() {
+        let ports = "0.0.0.0:80->80/tcp, :::80->80/tcp, 0.0.0.0:443->443/tcp";
+        assert!(router_has_port(ports, 80));
+        assert!(router_has_port(ports, 443));
+        assert!(!router_has_port(ports, 8080));
+        assert!(!router_has_port("", 80));
+    }
+
+    #[test]
+    fn configured_router_ports() {
+        assert_eq!(configured_ports(""), (80, 443));
+        let cfg =
+            "# router_http_port: \"80\"\nrouter_http_port: \"8080\"\nrouter_https_port: \"8443\"\n";
+        assert_eq!(configured_ports(cfg), (8080, 8443));
+        assert_eq!(configured_ports("router_http_port: 8000\n"), (8000, 443));
+        assert_eq!(
+            port_check("p", "t", 8080, PortUse::Other(None)).fix,
+            None,
+            "no second move"
+        );
+    }
+
+    #[test]
+    fn disk_thresholds() {
+        assert_eq!(disk_level(2), Level::Problem);
+        assert_eq!(disk_level(10), Level::Warning);
+        assert_eq!(disk_level(100), Level::Ok);
+    }
+
+    #[test]
+    fn fix_ids_serialise_kebab_case() {
+        assert_eq!(
+            serde_json::to_string(&FixId::StartEngine).unwrap(),
+            "\"start-engine\""
+        );
+        assert_eq!(
+            serde_json::to_string(&FixId::UseOtherPorts).unwrap(),
+            "\"use-other-ports\""
+        );
+    }
+}

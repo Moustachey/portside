@@ -3,6 +3,7 @@
   import type { Action, EngineStatus, Project } from "../lib/api";
   import SiteCard from "../components/SiteCard.svelte";
   import JobPanel from "../components/JobPanel.svelte";
+  import { fixer } from "../lib/fixes.svelte";
 
   let {
     projects,
@@ -28,6 +29,7 @@
       .filter((p) => p.name.toLowerCase().includes(filter.trim().toLowerCase()))
       .sort((a, b) => Number(b.status === "running") - Number(a.status === "running") || a.name.localeCompare(b.name)),
   );
+  const canStart = $derived(engine?.providersInstalled.some((p) => p !== "WSL") ?? false);
   const runningCount = $derived(projects.filter((p) => p.status === "running").length);
 </script>
 
@@ -62,8 +64,19 @@
   {:else if engine && !engine.running}
     <div class="notice warning card" role="alert">
       <strong>Docker isn't running, so your sites can't start.</strong>
-      <p>{engine.problem ?? "Start your Docker app and try again."}</p>
-      <p><button class="btn" onclick={onRefresh}>Try again</button></p>
+      {#if canStart}
+        <p>Press Start Docker and Portside will take care of the rest.</p>
+      {:else}
+        <p>{engine.problem ?? "Docker isn't running."}</p>
+      {/if}
+      <p class="row">
+        {#if canStart}
+          <button class="btn btn-primary" disabled={fixer.engineStarting} onclick={() => fixer.startEngine()}>
+            {fixer.engineStarting ? "Starting Docker…" : "Start Docker"}
+          </button>
+        {/if}
+        <button class="btn" onclick={onRefresh}>Check again</button>
+      </p>
     </div>
     {#if projects.length}
       <div class="grid">
@@ -130,6 +143,10 @@
   .notice,
   .empty {
     padding: var(--ps-space-5);
+  }
+  .row {
+    display: flex;
+    gap: var(--ps-space-2);
   }
   .notice.warning {
     background: var(--ps-warning-bg);

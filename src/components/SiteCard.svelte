@@ -18,7 +18,7 @@
     try {
       const started = await api.runAction(action, project.name);
       lastCommand = started.command;
-      jobs.add(started, `${title} ${project.name}`, project.name);
+      jobs.add(started, `${title} ${project.name}`, action, project.name);
     } catch (e) {
       onError(errorMessage(e));
     }

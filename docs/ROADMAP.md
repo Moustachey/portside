@@ -5,7 +5,7 @@ Each stage ends with a hardening gate (bug fixes only) and must meet its exit te
 | Stage | Name | Status |
 |---|---|---|
 | 0 | Foundations | **In progress** |
-| 1 | Core MVP, "it just works" (alpha) | Not started |
+| 1 | Core MVP, "it just works" (alpha) | Started early (Health) |
 | 2a | Builder (beta) | Not started |
 | 2b | Developer (beta) | Not started |
 | 3 | v1.0 public launch | Not started |
@@ -39,3 +39,13 @@ Each stage ends with a hardening gate (bug fixes only) and must meet its exit te
 - [ ] Licence decision; trademark check; getportside.app registered
 
 **Exit test:** a signed build installs on the Intel Mac, Windows and Linux, and starts/stops a DDEV site; installer ≤ 20 MB.
+
+## Stage 1 progress
+
+- [x] Doctor v1 (Health page): DDEV, Docker, web ports (with the app using them), disk space, site addresses (DNS), HTTPS certificates
+- [x] Fixes in one click: start the installed Docker app, move sites to ports 8080/8443, trust HTTPS (Windows)
+- [x] Plain-English explanations for failed actions, with a fix or "Try again" button (first 15 known errors)
+- [ ] Trust HTTPS on macOS and Linux without a terminal (needs a native password prompt)
+- [ ] Prerequisite installer: install DDEV, mkcert and the recommended engine for you
+- [ ] Repair a broken DDEV install (for example, missing `ddev-hostname`)
+- [ ] Remaining Stage 1 items in the product brief (create site, onboarding, logs, Mailpit, and more)

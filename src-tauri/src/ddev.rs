@@ -10,6 +10,9 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::error::{AppError, AppResult};
 use crate::process;
+use crate::translate::{self, Explanation};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 /// One project as reported by `ddev list -j`. Unknown fields are ignored and
 /// missing ones default, so newer/older DDEV versions don't break parsing.
@@ -171,6 +174,20 @@ struct JobFinished {
     job_id: u64,
     success: bool,
     code: Option<i32>,
+    /// Plain-English reason, only when the job failed.
+    explanation: Option<Explanation>,
+}
+
+/// Keep the last lines of a job's output so a failure can be explained.
+const KEEP_LINES: usize = 300;
+
+fn remember(log: &Mutex<VecDeque<String>>, line: &str) {
+    if let Ok(mut l) = log.lock() {
+        if l.len() == KEEP_LINES {
+            l.pop_front();
+        }
+        l.push_back(line.to_string());
+    }
 }
 
 pub const EVENT_JOB_OUTPUT: &str = "job://output";
@@ -193,13 +210,17 @@ pub fn spawn_job(app: &AppHandle, ddev: PathBuf, args: Vec<String>) -> AppResult
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let app = app.clone();
+    let log = Arc::new(Mutex::new(VecDeque::new()));
 
     tauri::async_runtime::spawn(async move {
         let a1 = app.clone();
+        let log1 = log.clone();
+        let log2 = log.clone();
         let out_task = async move {
             if let Some(out) = stdout {
                 let mut lines = BufReader::new(out).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
+                    remember(&log1, &line);
                     let _ = a1.emit(
                         EVENT_JOB_OUTPUT,
                         JobOutput {
@@ -216,6 +237,7 @@ pub fn spawn_job(app: &AppHandle, ddev: PathBuf, args: Vec<String>) -> AppResult
             if let Some(err) = stderr {
                 let mut lines = BufReader::new(err).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
+                    remember(&log2, &line);
                     let _ = a2.emit(
                         EVENT_JOB_OUTPUT,
                         JobOutput {
@@ -233,12 +255,22 @@ pub fn spawn_job(app: &AppHandle, ddev: PathBuf, args: Vec<String>) -> AppResult
             Ok(s) => (s.success(), s.code()),
             Err(_) => (false, None),
         };
+        let explanation = if success {
+            None
+        } else {
+            let text = log
+                .lock()
+                .map(|l| l.iter().cloned().collect::<Vec<_>>().join("\n"))
+                .unwrap_or_default();
+            Some(translate::explain(&text).unwrap_or_else(|| translate::fallback(&text)))
+        };
         let _ = app.emit(
             EVENT_JOB_FINISHED,
             JobFinished {
                 job_id,
                 success,
                 code,
+                explanation,
             },
         );
     });

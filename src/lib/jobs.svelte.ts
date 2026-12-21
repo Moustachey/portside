@@ -1,6 +1,6 @@
 // Tracks long-running DDEV commands and their streamed output.
 import { listen } from "@tauri-apps/api/event";
-import type { JobStarted } from "./api";
+import type { Action, Explanation, JobStarted } from "./api";
 
 export interface Job {
   id: number;
@@ -9,6 +9,10 @@ export interface Job {
   lines: { stream: "stdout" | "stderr"; line: string }[];
   status: "running" | "succeeded" | "failed";
   project?: string;
+  /** What was run, so the job can be retried. */
+  action: Action;
+  /** Plain-English reason, set when the job failed. */
+  explanation?: Explanation;
 }
 
 const MAX_LINES = 2000;
@@ -21,7 +25,7 @@ class JobStore {
     return this.jobs.filter((j) => j.status === "running");
   }
 
-  add(started: JobStarted, title: string, project?: string) {
+  add(started: JobStarted, title: string, action: Action, project?: string) {
     this.jobs.unshift({
       id: started.jobId,
       title,
@@ -29,6 +33,7 @@ class JobStore {
       lines: [],
       status: "running",
       project,
+      action,
     });
     this.jobs = this.jobs.slice(0, 20);
   }
@@ -48,10 +53,11 @@ class JobStore {
       job.lines.push({ stream: e.payload.stream, line: e.payload.line });
       if (job.lines.length > MAX_LINES) job.lines.splice(0, job.lines.length - MAX_LINES);
     });
-    await listen<{ jobId: number; success: boolean }>("job://finished", (e) => {
+    await listen<{ jobId: number; success: boolean; explanation: Explanation | null }>("job://finished", (e) => {
       const job = this.jobs.find((j) => j.id === e.payload.jobId);
       if (!job) return;
       job.status = e.payload.success ? "succeeded" : "failed";
+      job.explanation = e.payload.explanation ?? undefined;
       for (const cb of this.onFinished) cb(job);
     });
   }

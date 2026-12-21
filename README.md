@@ -12,7 +12,8 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Open the project folder.
 - "Copy as DDEV command" for every action, with streamed command output.
 - Status page: container engine (Docker context, version, installed apps), DDEV detection, and a recommended engine for your computer.
-- Clear message on the Sites page when Docker isn't running.
+- Health page: checks DDEV, Docker, web ports, disk space, site addresses and HTTPS, with fix buttons (for example, Start Docker).
+- When something fails, Portside explains why in plain English and offers a fix or Try again.
 - Packs: optional features you switch on in Settings. All are off by default.
 - Menu bar (macOS) / system tray (Windows, Linux) icon with quick actions.
 - Show or hide Portside in the menu bar/tray and in the Dock/taskbar.
@@ -20,10 +21,11 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Settings export and import.
 - Automatic updates from GitHub Releases.
 
-Requires DDEV and a Docker provider to be installed already. Installing them for you is part of Stage 1.
+Requires DDEV and a Docker provider to be installed already. Stage 1 installs and repairs them for you, so you'll never need a terminal.
 
 ## Principles
 
+- **No terminal needed.** Install it, double-click it, and Portside sorts out the technical problems for you.
 - **Small core, everything else optional.** Extra features ship as add-ons you switch on.
 - **Never lock you in.** Portside only uses standard DDEV config; everything keeps working with the `ddev` CLI.
 - **Quiet by default.** No nags, no upsells, nothing running that you didn't ask for.

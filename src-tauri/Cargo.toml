@@ -25,6 +25,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["process", "io-util", "macros", "rt"] }
 thiserror = "2"
 log = "0.4"
+fs2 = "0.4"
 
 [profile.release]
 # Small, fast binaries (performance budget: installer <= 20 MB).

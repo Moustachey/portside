@@ -71,7 +71,7 @@ fn summarise_docker_error(stderr: &str) -> String {
         || s.contains("error during connect")
         || s.contains("failed to connect to the docker api")
     {
-        "Docker is installed but not running. Start your Docker app (e.g. OrbStack or Docker Desktop) and try again.".into()
+        "Docker is installed but isn't running.".into()
     } else if s.contains("permission denied") {
         "Portside doesn't have permission to use Docker. On Linux, add your user to the \"docker\" group and log in again.".into()
     } else {
@@ -160,10 +160,10 @@ mod tests {
         let msg = summarise_docker_error(
             "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
         );
-        assert!(msg.contains("not running"));
+        assert!(msg.contains("isn't running"));
         let msg = summarise_docker_error(
             "failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running",
         );
-        assert!(msg.contains("not running"));
+        assert!(msg.contains("isn't running"));
     }
 }

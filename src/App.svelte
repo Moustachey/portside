@@ -2,15 +2,16 @@
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import type { Update } from "@tauri-apps/plugin-updater";
-  import { api, errorMessage, type Action, type AppInfo, type EngineStatus, type Project, type Settings } from "./lib/api";
+  import { api, errorMessage, type Action, type AppInfo, type Check, type EngineStatus, type Project, type Settings } from "./lib/api";
   import { applyTheme } from "./lib/theme";
   import { jobs } from "./lib/jobs.svelte";
+  import { fixer } from "./lib/fixes.svelte";
   import { checkForUpdate, installUpdate } from "./lib/updater";
   import Sites from "./views/Sites.svelte";
-  import Status from "./views/Status.svelte";
+  import Health from "./views/Health.svelte";
   import SettingsView from "./views/Settings.svelte";
 
-  type View = "sites" | "status" | "settings";
+  type View = "sites" | "health" | "settings";
   let view = $state<View>("sites");
   let settings = $state<Settings | null>(null);
   let info = $state<AppInfo | null>(null);
@@ -21,6 +22,20 @@
   let toast = $state<string | null>(null);
   let update = $state<Update | null>(null);
   let updateProgress = $state<number | null>(null);
+  let checks = $state<Check[]>([]);
+  let checksAt = 0;
+  const problemCount = $derived(checks.filter((c) => c.level === "problem").length);
+
+  /** Health checks are cheap but not free: at most once a minute unless forced. */
+  async function runChecks(force = false) {
+    if (!force && Date.now() - checksAt < 60_000) return;
+    checksAt = Date.now();
+    try {
+      checks = await api.runDoctor();
+    } catch {
+      // Health stays as it was; the Health page shows its own errors.
+    }
+  }
 
   async function refresh() {
     loading = true;
@@ -49,7 +64,7 @@
       poweroff: "Powering off DDEV",
     };
     try {
-      jobs.add(await api.runAction(action), titles[action] ?? action);
+      jobs.add(await api.runAction(action), titles[action] ?? action, action);
     } catch (e) {
       showError(errorMessage(e));
     }
@@ -85,13 +100,23 @@
       const [s, appInfo] = await Promise.all([api.getSettings(), api.appInfo()]);
       onSettingsChange(s);
       info = appInfo;
+      fixer.openHealth = () => (view = "health");
+      fixer.notify = showError;
+      fixer.afterFix = () => {
+        refresh();
+        runChecks(true);
+      };
       await jobs.listen();
       jobs.whenFinished((job) => {
         refresh();
-        if (job.status === "failed") showError(`${job.title} failed. Open the activity panel to see why.`);
+        if (job.status === "failed") {
+          showError(job.explanation ? `${job.title} failed: ${job.explanation.title}.` : `${job.title} failed.`);
+          runChecks(true);
+        }
       });
       unlisten.push(await listen<string>("tray://action", (e) => globalAction(e.payload as Action)));
       await refresh();
+      runChecks(true);
       if (s.checkUpdatesOnLaunch) checkUpdates();
     })();
 
@@ -99,7 +124,10 @@
     interval = setInterval(() => {
       if (document.visibilityState === "visible" && jobs.running.length === 0) refresh();
     }, 15000);
-    const onFocus = () => refresh();
+    const onFocus = () => {
+      refresh();
+      runChecks();
+    };
     window.addEventListener("focus", onFocus);
 
     return () => {
@@ -111,7 +139,7 @@
 
   const nav: { id: View; label: string }[] = [
     { id: "sites", label: "Sites" },
-    { id: "status", label: "Status" },
+    { id: "health", label: "Health" },
     { id: "settings", label: "Settings" },
   ];
 </script>
@@ -124,6 +152,9 @@
         <li>
           <button class={["nav-item", { active: view === item.id }]} aria-current={view === item.id ? "page" : undefined} onclick={() => (view = item.id)}>
             {item.label}
+            {#if item.id === "health" && problemCount > 0}
+              <span class="badge" aria-label="{problemCount} {problemCount === 1 ? 'problem' : 'problems'}">{problemCount}</span>
+            {/if}
           </button>
         </li>
       {/each}
@@ -141,8 +172,8 @@
   <main class="content">
     {#if view === "sites"}
       <Sites {projects} {engine} {loading} {problem} onRefresh={refresh} onGlobalAction={globalAction} onError={showError} />
-    {:else if view === "status"}
-      <Status />
+    {:else if view === "health"}
+      <Health {checks} onRecheck={() => runChecks(true)} />
     {:else if settings && info}
       <SettingsView {settings} {info} onChange={onSettingsChange} onCheckUpdates={() => checkUpdates(true)} />
     {/if}
@@ -191,6 +222,21 @@
     border-radius: var(--ps-radius-sm);
     background: transparent;
     cursor: pointer;
+  }
+  .nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .badge {
+    min-width: 18px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--ps-error);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: center;
   }
   .nav-item:hover {
     background: var(--ps-surface-2);

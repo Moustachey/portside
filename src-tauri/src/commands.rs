@@ -6,6 +6,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::ddev::{self, Action, JobStarted, Project};
+use crate::doctor::{self, Check, FixId};
 use crate::engine::{self, EngineStatus};
 use crate::error::{AppError, AppResult};
 use crate::packs::{self, PackEntry};
@@ -232,4 +233,18 @@ pub fn open_packs_folder(app: AppHandle) -> AppResult<()> {
     app.opener()
         .open_path(dir.to_string_lossy(), None::<&str>)
         .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
+}
+
+/// Run every health check.
+#[tauri::command]
+pub async fn run_doctor(state: State<'_, SettingsState>) -> AppResult<Vec<Check>> {
+    let settings = current_settings(&state);
+    Ok(doctor::run(settings.ddev_path.as_deref()).await)
+}
+
+/// Run a fix the person chose. Returns a message to show them.
+#[tauri::command]
+pub async fn apply_fix(state: State<'_, SettingsState>, fix: FixId) -> AppResult<String> {
+    let settings = current_settings(&state);
+    doctor::apply(fix, settings.ddev_path.as_deref()).await
 }

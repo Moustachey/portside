@@ -20,6 +20,9 @@ pub enum AppError {
     UnexpectedOutput(String),
 
     #[error("{0}")]
+    Fix(String),
+
+    #[error("{0}")]
     Io(#[from] std::io::Error),
 
     #[error("{0}")]

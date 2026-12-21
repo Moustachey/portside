@@ -1,7 +1,18 @@
 <script lang="ts">
   import { jobs } from "../lib/jobs.svelte";
+  import { fixer } from "../lib/fixes.svelte";
+  import type { FixId } from "../lib/api";
   import CopyCommand from "./CopyCommand.svelte";
 
+  const fixLabels: Record<FixId, string> = {
+    "start-engine": "Start Docker",
+    "use-other-ports": "Use other ports",
+    "trust-https": "Trust HTTPS",
+    retry: "Try again",
+    "open-health": "Open Health",
+  };
+
+  const starting = (fix: FixId) => fix === "start-engine" && fixer.engineStarting;
   let expanded = $state<number | null>(null);
   const visible = $derived(jobs.jobs.slice(0, 5));
 </script>
@@ -16,8 +27,23 @@
             {job.status === "running" ? "Working…" : job.status === "succeeded" ? "Done" : "Failed"}
           </span>
           <span class="name">{job.title}</span>
-          <span class="muted">{expanded === job.id ? "Hide output" : "Show output"}</span>
+          <span class="muted">{expanded === job.id ? "Hide details" : "Show details"}</span>
         </button>
+        {#if job.status === "failed" && job.explanation}
+          <div class="why" role="alert">
+            <strong>{job.explanation.title}</strong>
+            <p>{job.explanation.detail}</p>
+            {#if job.explanation.fix}
+              <button
+                class="btn btn-primary"
+                disabled={starting(job.explanation.fix)}
+                onclick={() => job.explanation?.fix && fixer.run(job.explanation.fix, job)}
+              >
+                {starting(job.explanation.fix) ? "Starting Docker…" : fixLabels[job.explanation.fix]}
+              </button>
+            {/if}
+          </div>
+        {/if}
         {#if expanded === job.id}
           <div class="detail">
             <CopyCommand command={job.command} />
@@ -61,6 +87,12 @@
   }
   .state.failed {
     color: var(--ps-error);
+  }
+  .why {
+    padding: 0 var(--ps-space-3) var(--ps-space-3);
+  }
+  .why p {
+    margin: var(--ps-space-1) 0 var(--ps-space-2);
   }
   .detail {
     padding: 0 var(--ps-space-3) var(--ps-space-3);

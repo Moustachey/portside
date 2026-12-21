@@ -2,6 +2,7 @@
 
 mod commands;
 mod ddev;
+mod doctor;
 mod engine;
 mod error;
 mod packs;
@@ -10,6 +11,7 @@ mod process;
 mod recommend;
 mod settings;
 mod shell;
+mod translate;
 
 use std::sync::Mutex;
 use tauri::Manager;
@@ -54,6 +56,8 @@ pub fn run() {
             commands::ddev_info,
             commands::engine_status,
             commands::engine_recommendation,
+            commands::run_doctor,
+            commands::apply_fix,
             commands::list_packs,
             commands::set_pack_enabled,
             commands::open_packs_folder,
