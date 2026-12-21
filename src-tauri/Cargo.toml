@@ -33,6 +33,7 @@ sha2 = "0.11"
 flate2 = "1"
 tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+tauri-plugin-log = "2"
 
 [profile.release]
 # Small, fast binaries (performance budget: installer <= 20 MB).

@@ -35,6 +35,12 @@ pub struct AppInfo {
     arch: &'static str,
     /// False when this desktop has no menu bar / tray support.
     tray_available: bool,
+    /// Development sandbox is on (DDEV settings kept separate).
+    sandbox: bool,
+    /// Where Portside writes its log files.
+    log_dir: String,
+    /// "development" or "release".
+    build: &'static str,
 }
 
 #[tauri::command]
@@ -44,6 +50,17 @@ pub fn app_info(app: AppHandle) -> AppInfo {
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         tray_available: shell::tray_available(&app),
+        sandbox: crate::devmode::sandbox_home().is_some(),
+        log_dir: app
+            .path()
+            .app_log_dir()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+        build: if cfg!(debug_assertions) {
+            "development"
+        } else {
+            "release"
+        },
     }
 }
 
@@ -151,14 +168,28 @@ pub async fn run_action(
     project: Option<String>,
 ) -> AppResult<JobStarted> {
     let bin = ddev_binary(&state)?;
-    let args = action.args(project.as_deref())?;
+    let args = sandboxed(action.args(project.as_deref())?);
     ddev::spawn_job(&app, bin, args)
+}
+
+/// In the sandbox, "Power off" would stop every DDEV site on the computer,
+/// including the developer's own. Stop only the sandbox's sites instead.
+fn sandboxed(args: Vec<String>) -> Vec<String> {
+    if crate::devmode::sandbox_home().is_some()
+        && args.first().map(String::as_str) == Some("poweroff")
+    {
+        log::info!("Sandbox: power off replaced with stop --all");
+        return vec!["stop".into(), "--all".into()];
+    }
+    args
 }
 
 /// The terminal command equivalent to an action ("Copy as DDEV command").
 #[tauri::command]
 pub fn command_preview(action: Action, project: Option<String>) -> AppResult<String> {
-    Ok(ddev::command_preview(&action.args(project.as_deref())?))
+    Ok(ddev::command_preview(&sandboxed(
+        action.args(project.as_deref())?,
+    )))
 }
 
 /// Open a project folder in the system file manager. Only folders that DDEV
@@ -466,4 +497,83 @@ pub async fn remove_site(
 ) -> AppResult<JobStarted> {
     let bin = ddev_binary(&state)?;
     ddev::spawn_job(&app, bin, logs::remove_args(&name, keep_backup)?)
+}
+
+/// Open the folder that holds Portside's log files.
+#[tauri::command]
+pub fn open_logs_folder(app: AppHandle) -> AppResult<()> {
+    let dir = app.path().app_log_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
+}
+
+/// A plain-text report to copy and send when asking for help: versions,
+/// health checks, settings and the most recent log lines. Holds no
+/// passwords (site logins are never included).
+#[tauri::command]
+pub async fn diagnostics(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+) -> AppResult<Diagnostics> {
+    let settings = current_settings(&state);
+    let info = app_info(app.clone());
+    let checks = doctor::run(settings.ddev_path.as_deref()).await;
+    let ddev = match ddev_binary(&state) {
+        Ok(bin) => ddev::version(&bin)
+            .await
+            .map(|v| serde_json::to_string_pretty(&v).unwrap_or_default())
+            .unwrap_or_else(|e| e.to_string()),
+        Err(e) => e.to_string(),
+    };
+    let mut out = String::new();
+    out.push_str("# Portside diagnostics\n\n");
+    out.push_str(&format!(
+        "Portside {} ({} build) on {} {}\nSandbox: {}\nLogs: {}\n\n",
+        info.version,
+        info.build,
+        info.os,
+        info.arch,
+        crate::devmode::sandbox_home()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "off".into()),
+        info.log_dir
+    ));
+    out.push_str("## Health\n");
+    for c in &checks {
+        out.push_str(&format!("- [{:?}] {}: {}\n", c.level, c.title, c.detail));
+    }
+    out.push_str("\n## DDEV\n");
+    out.push_str(&ddev);
+    out.push_str("\n\n## Settings\n");
+    out.push_str(&serde_json::to_string_pretty(&settings).unwrap_or_default());
+    out.push_str("\n\n## Recent log\n");
+    if let Ok(dir) = app.path().app_log_dir() {
+        out.push_str(&crate::devmode::tail(&dir.join("portside.log"), 200));
+    }
+    out.push('\n');
+    // Also saved as a file next to the logs, ready to attach to a report.
+    let dir = app.path().app_log_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("portside-diagnostics.txt");
+    std::fs::write(&path, &out)?;
+    log::info!("diagnostics saved to {}", path.display());
+    Ok(Diagnostics {
+        path: path.display().to_string(),
+        text: out,
+    })
+}
+
+#[derive(Serialize)]
+pub struct Diagnostics {
+    path: String,
+    text: String,
+}
+
+/// Errors from the window, so they end up in the same log file.
+#[tauri::command]
+pub fn frontend_log(message: String) {
+    let short: String = message.chars().take(2000).collect();
+    log::warn!("window: {short}");
 }

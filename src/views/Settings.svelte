@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { copyText } from "../lib/clipboard";
   import { save, open } from "@tauri-apps/plugin-dialog";
   import { api, errorMessage, type AppInfo, type Settings } from "../lib/api";
   import PacksSection from "../components/PacksSection.svelte";
@@ -24,6 +25,21 @@
   const taskbarLabel = $derived(isMac ? "Show Portside in the Dock" : "Show Portside in the taskbar");
 
   /** Save a change. If Portside rejects it, the control snaps back. */
+  let copying = $state(false);
+  let diagSaved = $state<string | null>(null);
+  async function copyDiagnostics() {
+    copying = true;
+    try {
+      const d = await api.diagnostics();
+      const copied = await copyText(d.text);
+      diagSaved = copied ? `Copied, and saved to ${d.path}` : `Saved to ${d.path}`;
+    } catch (e) {
+      message = { kind: "error", text: errorMessage(e) };
+    } finally {
+      copying = false;
+    }
+  }
+
   async function update(patch: Partial<Settings>, input?: HTMLInputElement) {
     message = null;
     try {
@@ -142,6 +158,31 @@
   </section>
 
   <section class="card pad">
+    <h2>Diagnostics</h2>
+    <p class="muted">
+      Portside keeps a log of what it does{info.build === "development" ? " (full detail in development builds)" : ""}.
+      If something goes wrong, save the diagnostics and send the file with your report. They contain no passwords.
+    </p>
+    <p class="mono selectable small">{info.logDir}</p>
+    <p class="row">
+      <button class="btn" onclick={copyDiagnostics} disabled={copying}>{copying ? "Collecting…" : "Save diagnostics"}</button>
+      <button class="btn" onclick={() => api.openLogsFolder().catch((e) => (message = { kind: "error", text: errorMessage(e) }))}>Open logs folder</button>
+    </p>
+    {#if diagSaved}<p class="small selectable" role="status">{diagSaved}</p>{/if}
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={settings.sandboxDdev ?? info.build === "development"}
+        onchange={(e) => update({ sandboxDdev: e.currentTarget.checked }, e.currentTarget)}
+      />
+      Keep Portside's DDEV settings and sites separate from my own DDEV setup
+    </label>
+    <p class="muted small">
+      {info.sandbox ? "On now." : "Off now."} Changes take effect after restarting Portside. On by default in development builds.
+    </p>
+  </section>
+
+  <section class="card pad">
     <h2>Backup</h2>
     <p class="muted">Save your Portside settings to a file, or load them on another computer.</p>
     <p class="row">
@@ -164,6 +205,9 @@
   h2 {
     font-size: var(--ps-font-size-lg);
     margin-bottom: var(--ps-space-3);
+  }
+  .small {
+    font-size: var(--ps-font-size-sm);
   }
   .pad {
     padding: var(--ps-space-4) var(--ps-space-5);

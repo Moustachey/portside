@@ -44,6 +44,10 @@ pub struct Settings {
     pub check_updates_on_launch: bool,
     /// Receive pre-release (beta/alpha) builds.
     pub prerelease_updates: bool,
+    /// Keep DDEV settings and the site list separate from your own DDEV
+    /// setup. Empty means on for development builds, off for releases.
+    /// Takes effect after a restart.
+    pub sandbox_ddev: Option<bool>,
     /// First-run setup has been finished or skipped.
     pub onboarded: bool,
     /// Folder for new sites. Empty means `~/Sites`.
@@ -62,6 +66,7 @@ impl Default for Settings {
             ddev_path: None,
             check_updates_on_launch: true,
             prerelease_updates: false,
+            sandbox_ddev: None,
             onboarded: false,
             sites_folder: None,
             enabled_packs: Vec::new(),

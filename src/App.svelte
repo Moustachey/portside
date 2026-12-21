@@ -173,6 +173,9 @@
 <div class="shell">
   <nav class="sidebar" aria-label="Main">
     <div class="brand">Portside</div>
+    {#if info?.sandbox}
+      <div class="sandbox" title="DDEV settings and sites are kept separate from your own DDEV setup">Dev sandbox</div>
+    {/if}
     <ul>
       {#each nav as item (item.id)}
         <li>
@@ -267,6 +270,14 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+  }
+  .sandbox {
+    margin: -6px 0 var(--ps-space-3);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ps-text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
   }
   .badge {
     min-width: 18px;

@@ -60,6 +60,32 @@ scripts/             Build helpers (icons, installer size budget)
 
 Releasing: see [docs/RELEASING.md](docs/RELEASING.md).
 
+## Uninstalling and cleaning up
+
+The scripts in [`scripts/cleanup/`](scripts/cleanup/) remove Portside and everything it created (app, settings,
+logs, caches, downloaded tools, and the sites made in its development sandbox). They never touch your own DDEV
+projects, `~/.ddev`, your container engine or Docker images. Each script shows what it will do and asks first;
+add `--dry-run` (or `-DryRun` on Windows) to only preview.
+
+- macOS: `bash scripts/cleanup/cleanup-macos.sh`
+- Linux: `bash scripts/cleanup/cleanup-linux.sh`
+- Windows: `powershell -ExecutionPolicy Bypass -File scripts\cleanup\cleanup-windows.ps1`
+
+## Development sandbox and logs
+
+Development builds keep their DDEV settings and site list in Portside's own folder (DDEV 1.25.3 or later), so
+they never mix with a DDEV setup you already use. "Power off" in the sandbox only stops Portside's own sites.
+Switch it in Settings > Diagnostics, or set `PORTSIDE_SANDBOX=1` or `0`.
+
+Logs (full detail in development builds, or set `PORTSIDE_LOG=debug`):
+
+- macOS: `~/Library/Logs/app.getportside.portside/portside.log`
+- Windows: `%LOCALAPPDATA%\app.getportside.portside\logs\portside.log`
+- Linux: `~/.local/share/app.getportside.portside/logs/portside.log`
+
+Settings > Diagnostics > **Save diagnostics** writes `portside-diagnostics.txt` next to the log, ready to attach to a
+bug report. It contains no passwords.
+
 ## AI disclosure
 
 Portside is developed with the assistance of AI tools (including Anthropic's Claude) for research, planning,

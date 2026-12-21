@@ -12,6 +12,11 @@ pub fn command(program: &Path) -> Command {
     // Ask DDEV not to prompt or colour its output; we render it ourselves.
     cmd.env("DDEV_NONINTERACTIVE", "true");
     cmd.env("NO_COLOR", "1");
+    // Development sandbox: DDEV uses Portside's own global folder, so the
+    // developer's own DDEV projects and settings are never touched.
+    if let Some(home) = crate::devmode::sandbox_home() {
+        cmd.env(crate::devmode::ENV_DDEV_HOME, home);
+    }
     cmd.kill_on_drop(true);
     #[cfg(windows)]
     {

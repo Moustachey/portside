@@ -12,6 +12,7 @@ export interface Settings {
   ddevPath: string | null;
   checkUpdatesOnLaunch: boolean;
   prereleaseUpdates: boolean;
+  sandboxDdev: boolean | null;
   onboarded: boolean;
   sitesFolder: string | null;
   enabledPacks: string[];
@@ -44,6 +45,10 @@ export interface AppInfo {
   arch: string;
   /** False when this desktop has no menu bar / tray support. */
   trayAvailable: boolean;
+  /** Development sandbox on: DDEV settings kept separate from yours. */
+  sandbox: boolean;
+  logDir: string;
+  build: "development" | "release";
 }
 
 export interface DdevInfo {
@@ -180,6 +185,9 @@ export const api = {
   startLogs: (name: string, service: LogService) => invoke<number>("start_logs", { name, service }),
   stopLogs: (streamId: number) => invoke<void>("stop_logs", { streamId }),
   removeSite: (name: string, keepBackup: boolean) => invoke<JobStarted>("remove_site", { name, keepBackup }),
+  openLogsFolder: () => invoke<void>("open_logs_folder"),
+  diagnostics: () => invoke<{ path: string; text: string }>("diagnostics"),
+  frontendLog: (message: string) => invoke<void>("frontend_log", { message }),
   runDoctor: () => invoke<Check[]>("run_doctor"),
   applyFix: (fix: FixId) => invoke<string>("apply_fix", { fix }),
   listPacks: () => invoke<PackEntry[]>("list_packs"),

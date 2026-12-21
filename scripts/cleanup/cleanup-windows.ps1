@@ -1,0 +1,123 @@
+# Portside cleanup for Windows.
+#
+# Removes Portside and everything it created: the app, its settings, logs,
+# caches, the tools it downloaded, and the test sites it made in its DDEV
+# sandbox. It does NOT touch your own DDEV setup (~\.ddev and your own
+# projects), Docker, WSL, Docker images or HTTPS certificates unless you
+# ask (see -RemoveHttpsCa).
+#
+# Usage (in PowerShell):
+#   powershell -ExecutionPolicy Bypass -File cleanup-windows.ps1
+#   ... -DryRun              only show what it would do
+#   ... -Yes                 no questions (keeps site folders)
+#   ... -DeleteSiteFolders   also delete the sandbox sites' files
+#   ... -RemoveHttpsCa       also remove the HTTPS certificate authority that
+#                            Portside's own mkcert installed (affects every
+#                            DDEV site on this computer; test machines only)
+
+param(
+  [switch]$DryRun,
+  [switch]$Yes,
+  [switch]$DeleteSiteFolders,
+  [switch]$RemoveHttpsCa
+)
+
+$ErrorActionPreference = "Continue"
+$Id = "app.getportside.portside"
+$Roaming = Join-Path $env:APPDATA $Id
+$Local = Join-Path $env:LOCALAPPDATA $Id
+$Sandbox = Join-Path $Roaming "ddev-sandbox"
+
+function Say($t) { Write-Host $t }
+function Confirm($q) {
+  if ($Yes -or $DryRun) { return $true }
+  $r = Read-Host "$q [y/N]"
+  return $r -match '^[Yy]$'
+}
+function Remove-Path($p) {
+  if (-not (Test-Path -LiteralPath $p)) { return }
+  Say "  remove $p"
+  if (-not $DryRun) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+Say "Portside cleanup (Windows)"
+Say ""
+if (-not (Confirm "Remove Portside and everything it created?")) { Say "Nothing changed."; exit 0 }
+
+Say "1. Quitting Portside"
+if (-not $DryRun) { Get-Process -Name "portside" -ErrorAction SilentlyContinue | Stop-Process -Force }
+
+Say "2. Removing Portside's sandbox sites"
+$Ddev = Join-Path $Local "bin\ddev.exe"
+if (-not (Test-Path $Ddev)) { $Ddev = (Get-Command ddev -ErrorAction SilentlyContinue).Source }
+if (-not (Test-Path $Sandbox)) {
+  Say "  no sandbox found, skipping"
+} elseif (-not $Ddev) {
+  Say "  DDEV not found, skipping (the sandbox folder is still removed below)"
+} else {
+  $env:DDEV_XDG_CONFIG_HOME = $Sandbox
+  try {
+    # DDEV may print warning lines first; use the JSON line with "raw".
+    $ver = (& $Ddev version -j 2>$null | Where-Object { $_ -match '"raw"' } | Select-Object -Last 1 | ConvertFrom-Json).raw
+    $reported = $ver.'global-ddev-dir'
+  } catch { $reported = $null }
+  $expected = (Join-Path $Sandbox "ddev")
+  $norm = { param($p) if ($p) { $p.Replace('/', '\').TrimEnd('\').ToLower() } }
+  # Safety: only continue if DDEV really uses the sandbox, never your ~\.ddev.
+  if ((& $norm $reported) -eq (& $norm $expected)) {
+    $sites = @()
+    try { $sites = @((& $Ddev list -j 2>$null | Where-Object { $_ -match '"raw"' } | Select-Object -Last 1 | ConvertFrom-Json).raw) } catch {}
+    if (-not $sites) { Say "  no sandbox sites" }
+    foreach ($s in $sites) {
+      Say "  ddev delete $($s.name)"
+      if (-not $DryRun) { & $Ddev delete --omit-snapshot --yes $s.name }
+    }
+    if ($sites) {
+      Say "  site folders:"; $sites | ForEach-Object { Say "    $($_.approot)" }
+      if ($DeleteSiteFolders -or ((-not $Yes) -and (Confirm "  Delete these site folders too?"))) {
+        $sites | ForEach-Object { Remove-Path $_.approot }
+      } else { Say "  kept site folders" }
+    }
+  } else {
+    Say "  DDEV isn't using the sandbox (needs DDEV 1.25.3+; reported: $reported)."
+    Say "  Skipping site removal so your own DDEV projects are never touched."
+  }
+  Remove-Item Env:\DDEV_XDG_CONFIG_HOME -ErrorAction SilentlyContinue
+}
+
+if ($RemoveHttpsCa) {
+  $mkcert = Join-Path $Local "bin\mkcert.exe"
+  if (Test-Path $mkcert) {
+    Say "  removing the HTTPS certificate authority installed by Portside's mkcert"
+    if (-not $DryRun) { & $mkcert -uninstall }
+  }
+}
+
+Say "3. Uninstalling the app"
+$keys = @(
+  "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+  "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
+  "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+)
+$apps = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq "Portside" }
+if (-not $apps) { Say "  not installed (nothing to uninstall)" }
+foreach ($a in $apps) {
+  $cmd = $a.QuietUninstallString; if (-not $cmd) { $cmd = $a.UninstallString }
+  Say "  running uninstaller: $cmd"
+  if (-not $DryRun) {
+    if ($cmd -match 'msiexec') {
+      $code = [regex]::Match($cmd, '\{[0-9A-Fa-f-]+\}').Value
+      Start-Process msiexec.exe -ArgumentList "/x", $code, "/qn" -Wait
+    } else {
+      $exe = $cmd.Trim('"').Split('"')[0]
+      Start-Process -FilePath $exe -ArgumentList "/S" -Wait
+    }
+  }
+}
+
+Say "4. Removing settings, data, logs and caches"
+Remove-Path $Roaming
+Remove-Path $Local
+
+Say ""
+Say "Done. Not touched: ~\.ddev and your own DDEV projects, Docker, WSL, Docker images."

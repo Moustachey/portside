@@ -123,7 +123,10 @@ async fn latest_version(http: &reqwest::Client) -> String {
 
 /// Download, verify and unpack DDEV into `dest`. Returns the version.
 pub async fn install_ddev(app: &AppHandle, dest: &Path) -> AppResult<String> {
-    let emit = |stage, received, total| {
+    let emit = |stage: &'static str, received: u64, total: Option<u64>| {
+        if received == 0 || stage != "downloading" {
+            log::info!("DDEV install: {stage}");
+        }
         let _ = app.emit(
             EVENT_PROGRESS,
             Progress {
@@ -136,6 +139,7 @@ pub async fn install_ddev(app: &AppHandle, dest: &Path) -> AppResult<String> {
     emit("checking", 0, None);
     let http = client()?;
     let version = latest_version(&http).await;
+    log::info!("DDEV install: version {version} into {}", dest.display());
     let asset = asset_name(std::env::consts::OS, std::env::consts::ARCH, &version)
         .ok_or_else(|| AppError::Fix("DDEV isn't available for this kind of computer.".into()))?;
 

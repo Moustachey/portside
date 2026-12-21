@@ -13,6 +13,7 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Plain-English explanations when something fails, with a fix or Try again
 - [x] Menu bar / system tray, light and dark themes, settings export and import
 - [x] Packs: optional features, all off by default
+- [x] Development sandbox (separate DDEV settings), debug logs, Save diagnostics, cleanup scripts for every OS
 - [x] Automatic updates from GitHub Releases
 - [x] Install or repair DDEV for you (official release, checksum-verified, no password or terminal)
 - [x] First-run setup: essentials (DDEV, container engine, HTTPS), sites folder and platforms, every step skippable

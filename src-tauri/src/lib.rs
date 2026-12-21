@@ -2,6 +2,7 @@
 
 mod commands;
 mod ddev;
+mod devmode;
 mod doctor;
 mod engine;
 mod error;
@@ -22,6 +23,40 @@ use tauri::Manager;
 
 use settings::SettingsState;
 
+/// Log to a file in the OS log folder (and the terminal). Development
+/// builds log everything; releases log info and above. `PORTSIDE_LOG=debug`
+/// turns full logging on in any build.
+fn log_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
+    let level = match std::env::var("PORTSIDE_LOG").ok().as_deref() {
+        Some("trace") => log::LevelFilter::Trace,
+        Some("debug") => log::LevelFilter::Debug,
+        Some("info") => log::LevelFilter::Info,
+        Some("warn") => log::LevelFilter::Warn,
+        _ if cfg!(debug_assertions) => log::LevelFilter::Debug,
+        _ => log::LevelFilter::Info,
+    };
+    tauri_plugin_log::Builder::new()
+        .clear_targets()
+        .targets([
+            Target::new(TargetKind::LogDir {
+                file_name: Some("portside".into()),
+            }),
+            Target::new(TargetKind::Stdout),
+        ])
+        .level(level)
+        // Other crates are noisy at debug level; keep them to warnings.
+        .level_for("tao", log::LevelFilter::Warn)
+        .level_for("wry", log::LevelFilter::Warn)
+        .level_for("reqwest", log::LevelFilter::Warn)
+        .level_for("hyper_util", log::LevelFilter::Warn)
+        .level_for("rustls", log::LevelFilter::Warn)
+        .max_file_size(5_000_000)
+        .rotation_strategy(RotationStrategy::KeepSome(5))
+        .timezone_strategy(TimezoneStrategy::UseLocal)
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -29,6 +64,7 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             shell::show_main_window(app);
         }))
+        .plugin(log_plugin())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
@@ -39,6 +75,24 @@ pub fn run() {
                 paths::set_managed_bin(dir);
             }
             let settings = settings::load(handle);
+            log::info!(
+                "Portside {} starting on {} {} ({} build)",
+                handle.package_info().version,
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                if cfg!(debug_assertions) {
+                    "development"
+                } else {
+                    "release"
+                }
+            );
+            if devmode::sandbox_wanted(settings.sandbox_ddev) {
+                if let Ok(dir) = handle.path().app_data_dir() {
+                    let home = dir.join("ddev-sandbox");
+                    log::info!("DDEV sandbox on: {}", home.display());
+                    devmode::enable_sandbox(home);
+                }
+            }
             app.manage(SettingsState(Mutex::new(settings.clone())));
             app.manage(logs::LogStreams::default());
             // A missing tray (e.g. a Linux desktop without tray support) must
@@ -75,6 +129,9 @@ pub fn run() {
             commands::start_logs,
             commands::stop_logs,
             commands::remove_site,
+            commands::open_logs_folder,
+            commands::diagnostics,
+            commands::frontend_log,
             commands::apply_fix,
             commands::list_packs,
             commands::set_pack_enabled,

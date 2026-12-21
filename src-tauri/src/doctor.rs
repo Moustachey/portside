@@ -111,6 +111,9 @@ pub async fn run(ddev_override: Option<&str>) -> Vec<Check> {
     checks.push(disk.unwrap_or_else(|_| skipped("disk", "Disk space")));
     checks.push(dns.unwrap_or_else(|_| skipped("dns", "Site addresses")));
     checks.push(https);
+    for c in &checks {
+        log::debug!("health {}: {:?} {}", c.id, c.level, c.detail);
+    }
     checks
 }
 
@@ -151,16 +154,48 @@ async fn check_ddev(bin: Option<PathBuf>) -> Check {
             } else {
                 ""
             };
+            if let Some(expected) = crate::devmode::sandbox_ddev_dir() {
+                if let Some(problem) = sandbox_problem(&version, &v, &expected) {
+                    log::warn!("Sandbox check failed: {problem}");
+                    return Check::new("ddev", title, Level::Problem, problem)
+                        .with_fix(FixId::InstallDdev, "Use Portside's own DDEV");
+                }
+            }
+            let sandbox = if crate::devmode::sandbox_home().is_some() {
+                " Sandbox on: kept separate from your own DDEV setup."
+            } else {
+                ""
+            };
             Check::new(
                 "ddev",
                 title,
                 Level::Ok,
-                format!("DDEV {version} is ready{source}."),
+                format!("DDEV {version} is ready{source}.{sandbox}"),
             )
         }
         Err(e) => Check::new("ddev", title, Level::Problem, e.to_string())
             .with_fix(FixId::InstallDdev, "Repair DDEV"),
     }
+}
+
+/// Why the sandbox isn't isolating DDEV, if it isn't.
+fn sandbox_problem(
+    version: &str,
+    raw: &serde_json::Value,
+    expected: &std::path::Path,
+) -> Option<String> {
+    if !crate::devmode::supports_sandbox(version) {
+        let (a, b, c) = crate::devmode::MIN_SANDBOX_DDEV;
+        return Some(format!(
+            "The development sandbox needs DDEV {a}.{b}.{c} or later, and this is DDEV {version}. Until it's updated, Portside would share settings with your own DDEV setup."
+        ));
+    }
+    let reported = raw.get("global-ddev-dir").and_then(|x| x.as_str())?;
+    (!crate::devmode::same_dir(reported, expected)).then(|| {
+        format!(
+            "The development sandbox isn't working: DDEV is using {reported} instead of Portside's own folder."
+        )
+    })
 }
 
 fn check_engine(status: &EngineStatus) -> Check {
@@ -602,6 +637,20 @@ pub async fn apply(
     fix: FixId,
     ddev_override: Option<&str>,
 ) -> AppResult<String> {
+    log::info!("fix requested: {fix:?}");
+    let result = apply_inner(app, fix, ddev_override).await;
+    match &result {
+        Ok(msg) => log::info!("fix {fix:?} done: {msg}"),
+        Err(e) => log::warn!("fix {fix:?} failed: {e}"),
+    }
+    result
+}
+
+async fn apply_inner(
+    app: &tauri::AppHandle,
+    fix: FixId,
+    ddev_override: Option<&str>,
+) -> AppResult<String> {
     match fix {
         FixId::EnableWsl => enable_wsl().await,
         FixId::JoinDockerGroup => {
@@ -972,6 +1021,18 @@ mod tests {
         assert!(s.contains("apt-get install -y docker.io"));
         assert!(s.ends_with("usermod -aG docker alex"));
         assert!(!s.contains('`') && !s.contains("$("));
+    }
+
+    #[test]
+    fn sandbox_problems() {
+        let dir = std::path::PathBuf::from("/tmp/portside-sbx/ddev");
+        let ok = serde_json::json!({"global-ddev-dir": "/tmp/portside-sbx/ddev"});
+        assert_eq!(sandbox_problem("v1.25.6", &ok, &dir), None);
+        let old = sandbox_problem("v1.24.0", &ok, &dir).unwrap();
+        assert!(old.contains("1.25.3"));
+        let shared = serde_json::json!({"global-ddev-dir": "~/.ddev"});
+        let wrong = sandbox_problem("v1.25.6", &shared, &dir).unwrap();
+        assert!(wrong.contains("isn't working"));
     }
 
     #[test]

@@ -182,6 +182,7 @@ struct JobFinished {
 const KEEP_LINES: usize = 300;
 
 fn remember(log: &Mutex<VecDeque<String>>, line: &str) {
+    log::debug!("ddev> {line}");
     if let Ok(mut l) = log.lock() {
         if l.len() == KEEP_LINES {
             l.pop_front();
@@ -248,6 +249,7 @@ pub fn spawn_steps(
     command: String,
 ) -> AppResult<JobStarted> {
     let job_id = NEXT_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    log::info!("job {job_id} started: {command}");
     let app = app.clone();
     let log = Arc::new(Mutex::new(VecDeque::new()));
 
@@ -260,6 +262,11 @@ pub fn spawn_steps(
             }
         }
         let (success, code) = result;
+        if success {
+            log::info!("job {job_id} finished");
+        } else {
+            log::warn!("job {job_id} failed with exit code {code:?}");
+        }
         let explanation = if success {
             None
         } else {
@@ -267,7 +274,9 @@ pub fn spawn_steps(
                 .lock()
                 .map(|l| l.iter().cloned().collect::<Vec<_>>().join("\n"))
                 .unwrap_or_default();
-            Some(translate::explain(&text).unwrap_or_else(|| translate::fallback(&text)))
+            let e = translate::explain(&text).unwrap_or_else(|| translate::fallback(&text));
+            log::warn!("job {job_id} explanation: {} | {}", e.title, e.detail);
+            Some(e)
         };
         let _ = app.emit(
             EVENT_JOB_FINISHED,
@@ -302,6 +311,7 @@ async fn run_step(
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
+            log::error!("couldn't start {}: {e}", ddev.display());
             let line = format!("Couldn't run DDEV: {e}");
             remember(log, &line);
             let _ = app.emit(
