@@ -1,0 +1,120 @@
+/*
+ * Portside design tokens.
+ * Every colour, radius and spacing value in the UI comes from these custom
+ * properties, so themes (built-in or user CSS) can restyle the whole app by
+ * overriding tokens only. Keep names stable: they are a public theming API.
+ */
+
+:root {
+  /* Typography */
+  --ps-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Ubuntu, "Cantarell", "Noto Sans", sans-serif;
+  --ps-font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+  --ps-font-size: 14px;
+  --ps-font-size-sm: 12px;
+  --ps-font-size-lg: 17px;
+  --ps-font-size-xl: 22px;
+
+  /* Spacing & shape */
+  --ps-space-1: 4px;
+  --ps-space-2: 8px;
+  --ps-space-3: 12px;
+  --ps-space-4: 16px;
+  --ps-space-5: 24px;
+  --ps-space-6: 32px;
+  --ps-radius-sm: 6px;
+  --ps-radius: 10px;
+  --ps-radius-lg: 14px;
+  --ps-sidebar-width: 216px;
+
+  /* Motion */
+  --ps-transition: 120ms ease;
+
+  /* Light palette (default) */
+  --ps-bg: #f6f7f9;
+  --ps-surface: #ffffff;
+  --ps-surface-2: #eef1f5;
+  --ps-sidebar-bg: #eceff3;
+  --ps-border: #d9dee5;
+  --ps-text: #18202b;
+  --ps-text-muted: #5b6676;
+  --ps-accent: #1c5c96;
+  --ps-accent-contrast: #ffffff;
+  --ps-accent-soft: #dce9f6;
+  --ps-focus: #2f7fd1;
+
+  /* Status colours — always paired with an icon/text, never colour alone */
+  --ps-running: #1f8a4c;
+  --ps-stopped: #6b7480;
+  --ps-paused: #a46a00;
+  --ps-error: #c2362f;
+  --ps-warning-bg: #fff4dc;
+  --ps-error-bg: #fde7e6;
+
+  /* Environment colours (used by later stages) */
+  --ps-env-local: #1f8a4c;
+  --ps-env-staging: #c27c00;
+  --ps-env-production: #c2362f;
+
+  --ps-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.04);
+
+  /* Native controls (checkboxes, scrollbars) follow the active theme. */
+  color-scheme: light dark;
+  accent-color: var(--ps-accent);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* Dark palette */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ps-bg: #12161c;
+  --ps-surface: #1a2029;
+  --ps-surface-2: #222a35;
+  --ps-sidebar-bg: #161b22;
+  --ps-border: #2d3643;
+  --ps-text: #e6eaf0;
+  --ps-text-muted: #9aa5b4;
+  --ps-accent: #5ea6e8;
+  --ps-accent-contrast: #0b1622;
+  --ps-accent-soft: #1d3247;
+  --ps-focus: #7bb8f0;
+  --ps-running: #4cc283;
+  --ps-stopped: #8d96a3;
+  --ps-paused: #e0a53a;
+  --ps-error: #ef6b63;
+  --ps-warning-bg: #3a2e14;
+  --ps-error-bg: #3d1d1b;
+  --ps-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+}
+
+/* "System" theme: follow the OS until the user picks light or dark. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ps-bg: #12161c;
+    --ps-surface: #1a2029;
+    --ps-surface-2: #222a35;
+    --ps-sidebar-bg: #161b22;
+    --ps-border: #2d3643;
+    --ps-text: #e6eaf0;
+    --ps-text-muted: #9aa5b4;
+    --ps-accent: #5ea6e8;
+    --ps-accent-contrast: #0b1622;
+    --ps-accent-soft: #1d3247;
+    --ps-focus: #7bb8f0;
+    --ps-running: #4cc283;
+    --ps-stopped: #8d96a3;
+    --ps-paused: #e0a53a;
+    --ps-error: #ef6b63;
+    --ps-warning-bg: #3a2e14;
+    --ps-error-bg: #3d1d1b;
+    --ps-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ps-transition: 0ms;
+  }
+}

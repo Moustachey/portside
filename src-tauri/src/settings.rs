@@ -1,0 +1,194 @@
+//! App settings: load/save, validation, export/import.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager};
+
+use crate::error::{AppError, AppResult};
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    /// Follow the operating system's light/dark setting (default).
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum CloseBehaviour {
+    /// Closing the window keeps Portside running in the menu bar / tray.
+    #[default]
+    KeepRunning,
+    /// Closing the window quits Portside.
+    Quit,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub theme: Theme,
+    /// Show the icon in the macOS menu bar / Windows & Linux system tray.
+    pub show_tray_icon: bool,
+    /// Show the app in the macOS Dock / Windows & Linux taskbar.
+    pub show_in_taskbar: bool,
+    pub close_behaviour: CloseBehaviour,
+    /// Optional explicit path to the `ddev` binary.
+    pub ddev_path: Option<String>,
+    /// Check GitHub Releases for updates on launch.
+    pub check_updates_on_launch: bool,
+    /// Receive pre-release (beta/alpha) builds.
+    pub prerelease_updates: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::System,
+            show_tray_icon: true,
+            show_in_taskbar: true,
+            close_behaviour: CloseBehaviour::KeepRunning,
+            ddev_path: None,
+            check_updates_on_launch: true,
+            prerelease_updates: false,
+        }
+    }
+}
+
+impl Settings {
+    /// Rules that keep the app reachable and the settings sane.
+    pub fn validate(&self) -> AppResult<()> {
+        if !self.show_tray_icon && !self.show_in_taskbar {
+            return Err(AppError::InvalidSettings(
+                "Portside needs to be visible somewhere: keep either the menu bar/tray icon or the Dock/taskbar icon switched on.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Managed state holding the current settings.
+pub struct SettingsState(pub Mutex<Settings>);
+
+fn settings_path(app: &AppHandle) -> AppResult<PathBuf> {
+    let dir = app.path().app_config_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir.join("settings.json"))
+}
+
+pub fn load(app: &AppHandle) -> Settings {
+    let Ok(path) = settings_path(app) else {
+        return Settings::default();
+    };
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
+        .filter(|s| s.validate().is_ok())
+        .unwrap_or_default()
+}
+
+pub fn save(app: &AppHandle, settings: &Settings) -> AppResult<()> {
+    settings.validate()?;
+    let path = settings_path(app)?;
+    write_atomically(&path, &serde_json::to_string_pretty(settings)?)
+}
+
+fn write_atomically(path: &Path, contents: &str) -> AppResult<()> {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, contents)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// The export file format. Versioned so future Portside versions can migrate.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportFile {
+    portside: String,
+    schema_version: u32,
+    app_version: String,
+    settings: Settings,
+}
+
+const EXPORT_MARKER: &str = "settings-export";
+
+pub fn export_to(path: &Path, settings: &Settings, app_version: &str) -> AppResult<()> {
+    let file = ExportFile {
+        portside: EXPORT_MARKER.into(),
+        schema_version: SCHEMA_VERSION,
+        app_version: app_version.into(),
+        settings: settings.clone(),
+    };
+    write_atomically(path, &serde_json::to_string_pretty(&file)?)
+}
+
+pub fn import_from(path: &Path) -> AppResult<Settings> {
+    let text = std::fs::read_to_string(path)?;
+    let file: ExportFile = serde_json::from_str(&text).map_err(|_| AppError::NotASettingsFile)?;
+    if file.portside != EXPORT_MARKER {
+        return Err(AppError::NotASettingsFile);
+    }
+    // Future: migrate older schema versions here.
+    file.settings.validate()?;
+    Ok(file.settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_valid() {
+        assert!(Settings::default().validate().is_ok());
+    }
+
+    #[test]
+    fn cannot_hide_everywhere() {
+        let s = Settings {
+            show_tray_icon: false,
+            show_in_taskbar: false,
+            ..Default::default()
+        };
+        assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn unknown_and_missing_fields_fall_back_to_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"theme":"dark","futureThing":true}"#).unwrap();
+        assert_eq!(s.theme, Theme::Dark);
+        assert!(s.show_tray_icon);
+    }
+
+    #[test]
+    fn export_import_round_trip() {
+        let dir = std::env::temp_dir().join(format!("portside-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("export.json");
+        let original = Settings {
+            theme: Theme::Light,
+            show_tray_icon: false,
+            ..Default::default()
+        };
+        export_to(&path, &original, "0.1.0").unwrap();
+        assert_eq!(import_from(&path).unwrap(), original);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn import_rejects_other_json() {
+        let dir = std::env::temp_dir().join(format!("portside-test2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("other.json");
+        std::fs::write(&path, r#"{"hello":"world"}"#).unwrap();
+        assert!(matches!(
+            import_from(&path),
+            Err(AppError::NotASettingsFile)
+        ));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

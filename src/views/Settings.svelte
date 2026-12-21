@@ -1,0 +1,206 @@
+<script lang="ts">
+  import { save, open } from "@tauri-apps/plugin-dialog";
+  import { api, errorMessage, type Settings } from "../lib/api";
+
+  let {
+    settings,
+    os,
+    onChange,
+    onCheckUpdates,
+  }: {
+    settings: Settings;
+    os: string;
+    onChange: (s: Settings) => void;
+    onCheckUpdates: () => void;
+  } = $props();
+
+  let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
+  const isMac = $derived(os === "macos");
+  const trayLabel = $derived(isMac ? "Show Portside in the menu bar" : "Show Portside in the system tray");
+  const taskbarLabel = $derived(isMac ? "Show Portside in the Dock" : "Show Portside in the taskbar");
+
+  /** Save a change. If Portside rejects it, the control snaps back. */
+  async function update(patch: Partial<Settings>, input?: HTMLInputElement) {
+    message = null;
+    try {
+      const saved = await api.updateSettings({ ...settings, ...patch });
+      onChange(saved);
+    } catch (e) {
+      message = { kind: "error", text: errorMessage(e) };
+      if (input?.type === "checkbox") input.checked = !input.checked;
+    }
+  }
+
+  async function exportSettings() {
+    const path = await save({
+      defaultPath: "portside-settings.json",
+      filters: [{ name: "Portside settings", extensions: ["json"] }],
+    });
+    if (!path) return;
+    try {
+      await api.exportSettings(path);
+      message = { kind: "ok", text: "Settings exported." };
+    } catch (e) {
+      message = { kind: "error", text: errorMessage(e) };
+    }
+  }
+
+  async function importSettings() {
+    const path = await open({ multiple: false, filters: [{ name: "Portside settings", extensions: ["json"] }] });
+    if (!path || Array.isArray(path)) return;
+    try {
+      onChange(await api.importSettings(path));
+      message = { kind: "ok", text: "Settings imported." };
+    } catch (e) {
+      message = { kind: "error", text: errorMessage(e) };
+    }
+  }
+</script>
+
+<div class="view">
+  <h1>Settings</h1>
+
+  {#if message}
+    <p class="message {message.kind}" role={message.kind === "error" ? "alert" : "status"}>{message.text}</p>
+  {/if}
+
+  <section class="card pad">
+    <h2>Appearance</h2>
+    <fieldset>
+      <legend class="muted">Theme</legend>
+      {#each [["system", "Match my computer"], ["light", "Light"], ["dark", "Dark"]] as [value, label] (value)}
+        <label class="radio">
+          <input type="radio" name="theme" {value} checked={settings.theme === value} onchange={() => update({ theme: value as Settings["theme"] })} />
+          {label}
+        </label>
+      {/each}
+    </fieldset>
+  </section>
+
+  <section class="card pad">
+    <h2>Where Portside appears</h2>
+    <label class="check">
+      <input type="checkbox" checked={settings.showTrayIcon} onchange={(e) => update({ showTrayIcon: e.currentTarget.checked }, e.currentTarget)} />
+      {trayLabel}
+    </label>
+    <label class="check">
+      <input type="checkbox" checked={settings.showInTaskbar} onchange={(e) => update({ showInTaskbar: e.currentTarget.checked }, e.currentTarget)} />
+      {taskbarLabel}
+    </label>
+    <p class="hint muted">At least one of these stays on, so you can always get back to Portside.</p>
+
+    <fieldset>
+      <legend class="muted">When I close the window</legend>
+      <label class="radio">
+        <input type="radio" name="close" checked={settings.closeBehaviour === "keep-running" && settings.showTrayIcon} disabled={!settings.showTrayIcon} onchange={() => update({ closeBehaviour: "keep-running" })} />
+        Keep running in the {isMac ? "menu bar" : "tray"}
+      </label>
+      <label class="radio">
+        <input type="radio" name="close" checked={settings.closeBehaviour === "quit" || !settings.showTrayIcon} onchange={() => update({ closeBehaviour: "quit" })} />
+        Quit Portside
+      </label>
+    </fieldset>
+  </section>
+
+  <section class="card pad">
+    <h2>DDEV</h2>
+    <label class="field">
+      <span class="muted">DDEV location (leave empty to find it automatically)</span>
+      <input
+        class="mono"
+        type="text"
+        placeholder="Automatic"
+        value={settings.ddevPath ?? ""}
+        onchange={(e) => update({ ddevPath: e.currentTarget.value.trim() || null })}
+      />
+    </label>
+  </section>
+
+  <section class="card pad">
+    <h2>Updates</h2>
+    <label class="check">
+      <input type="checkbox" checked={settings.checkUpdatesOnLaunch} onchange={(e) => update({ checkUpdatesOnLaunch: e.currentTarget.checked }, e.currentTarget)} />
+      Check for updates when Portside starts
+    </label>
+    <p><button class="btn" onclick={onCheckUpdates}>Check now</button></p>
+  </section>
+
+  <section class="card pad">
+    <h2>Backup</h2>
+    <p class="muted">Save your Portside settings to a file, or load them on another computer.</p>
+    <p class="row">
+      <button class="btn" onclick={exportSettings}>Export settings…</button>
+      <button class="btn" onclick={importSettings}>Import settings…</button>
+    </p>
+  </section>
+</div>
+
+<style>
+  .view {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ps-space-4);
+    max-width: 760px;
+  }
+  h1 {
+    font-size: var(--ps-font-size-xl);
+  }
+  h2 {
+    font-size: var(--ps-font-size-lg);
+    margin-bottom: var(--ps-space-3);
+  }
+  .pad {
+    padding: var(--ps-space-4) var(--ps-space-5);
+  }
+  fieldset {
+    border: 0;
+    padding: 0;
+    margin: var(--ps-space-3) 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--ps-space-2);
+  }
+  legend {
+    margin-bottom: var(--ps-space-2);
+    padding: 0;
+  }
+  .check,
+  .radio {
+    display: flex;
+    gap: var(--ps-space-2);
+    align-items: center;
+    padding: 4px 0;
+  }
+  .hint {
+    font-size: var(--ps-font-size-sm);
+    margin: var(--ps-space-1) 0 0;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ps-space-2);
+  }
+  .field input {
+    padding: 6px 10px;
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-surface);
+    color: var(--ps-text);
+  }
+  .row {
+    display: flex;
+    gap: var(--ps-space-2);
+  }
+  .message {
+    margin: 0;
+    padding: var(--ps-space-2) var(--ps-space-3);
+    border-radius: var(--ps-radius-sm);
+  }
+  .message.ok {
+    background: var(--ps-accent-soft);
+  }
+  .message.error {
+    background: var(--ps-error-bg);
+    color: var(--ps-error);
+  }
+</style>

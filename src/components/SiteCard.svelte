@@ -1,0 +1,137 @@
+<script lang="ts">
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { api, errorMessage, type Action, type Project } from "../lib/api";
+  import { jobs } from "../lib/jobs.svelte";
+  import StatusBadge from "./StatusBadge.svelte";
+  import CopyCommand from "./CopyCommand.svelte";
+  import { projectTypeLabel } from "../lib/labels";
+
+  let { project, onError }: { project: Project; onError: (msg: string) => void } = $props();
+
+  const running = $derived(project.status.toLowerCase().startsWith("running"));
+  const busy = $derived(jobs.isBusy(project.name));
+  const url = $derived(project.primary_url || project.httpsurl || project.httpurl);
+  const mailUrl = $derived(project.mailpit_https_url || project.mailpit_url);
+  let lastCommand = $state("");
+
+  async function run(action: Action, title: string) {
+    try {
+      const started = await api.runAction(action, project.name);
+      lastCommand = started.command;
+      jobs.add(started, `${title} ${project.name}`, project.name);
+    } catch (e) {
+      onError(errorMessage(e));
+    }
+  }
+
+  // Opens in the user's default browser — never assumes a specific browser.
+  async function open(target: string) {
+    try {
+      await openUrl(target);
+    } catch (e) {
+      onError(errorMessage(e));
+    }
+  }
+
+  async function openFolder() {
+    try {
+      await api.openProjectFolder(project.name);
+    } catch (e) {
+      onError(errorMessage(e));
+    }
+  }
+
+  const adminUrl = $derived(project.type.startsWith("wordpress") && url ? `${url.replace(/\/$/, "")}/wp-admin/` : null);
+</script>
+
+<article class="card site" aria-label="Site {project.name}">
+  <header>
+    <div class="title">
+      <h3>{project.name}</h3>
+      <StatusBadge status={busy ? "working" : project.status} />
+    </div>
+    <span class="type muted">{projectTypeLabel(project.type)}</span>
+  </header>
+
+  {#if url}
+    <button class="link mono" onclick={() => open(url)} disabled={!running} title="Open in your default browser">
+      {url}
+    </button>
+  {/if}
+  <p class="path mono muted selectable">{project.shortroot || project.approot}</p>
+
+  <div class="actions">
+    {#if running}
+      <button class="btn" onclick={() => run("stop", "Stopping")} disabled={busy}>Stop</button>
+      <button class="btn" onclick={() => run("restart", "Restarting")} disabled={busy}>Restart</button>
+    {:else}
+      <button class="btn btn-primary" onclick={() => run("start", "Starting")} disabled={busy}>Start</button>
+    {/if}
+    <button class="btn" onclick={() => url && open(url)} disabled={!running || !url}>Open site</button>
+    {#if adminUrl}
+      <button class="btn" onclick={() => open(adminUrl)} disabled={!running}>WP Admin</button>
+    {/if}
+    {#if mailUrl}
+      <button class="btn" onclick={() => open(mailUrl)} disabled={!running}>Mail</button>
+    {/if}
+    <button class="btn" onclick={openFolder}>Folder</button>
+  </div>
+
+  {#if lastCommand}
+    <footer><CopyCommand command={lastCommand} /></footer>
+  {/if}
+</article>
+
+<style>
+  .site {
+    padding: var(--ps-space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--ps-space-2);
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: var(--ps-space-2);
+  }
+  .title {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  h3 {
+    font-size: var(--ps-font-size-lg);
+  }
+  .type {
+    font-size: var(--ps-font-size-sm);
+  }
+  .link {
+    align-self: flex-start;
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--ps-accent);
+    cursor: pointer;
+    text-align: left;
+  }
+  .link:disabled {
+    color: var(--ps-text-muted);
+    cursor: default;
+  }
+  .path {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ps-space-2);
+    margin-top: var(--ps-space-2);
+  }
+  footer {
+    margin-top: var(--ps-space-1);
+  }
+</style>

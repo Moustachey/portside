@@ -1,0 +1,80 @@
+// Typed wrappers around the Rust commands. Keep in sync with src-tauri/src/commands.rs.
+import { invoke } from "@tauri-apps/api/core";
+
+export type Theme = "system" | "light" | "dark";
+export type CloseBehaviour = "keep-running" | "quit";
+
+export interface Settings {
+  theme: Theme;
+  showTrayIcon: boolean;
+  showInTaskbar: boolean;
+  closeBehaviour: CloseBehaviour;
+  ddevPath: string | null;
+  checkUpdatesOnLaunch: boolean;
+  prereleaseUpdates: boolean;
+}
+
+export interface Project {
+  name: string;
+  status: string;
+  status_desc: string;
+  approot: string;
+  shortroot: string;
+  type: string;
+  primary_url: string;
+  httpsurl: string;
+  httpurl: string;
+  mailpit_https_url: string;
+  mailpit_url: string;
+}
+
+export type Action = "start" | "stop" | "restart" | "start-all" | "stop-all" | "poweroff";
+
+export interface JobStarted {
+  jobId: number;
+  command: string;
+}
+
+export interface AppInfo {
+  version: string;
+  os: string;
+  arch: string;
+}
+
+export interface DdevInfo {
+  path: string | null;
+  version: Record<string, unknown> | null;
+  problem: string | null;
+}
+
+export interface EngineStatus {
+  dockerCli: string | null;
+  running: boolean;
+  serverVersion: string | null;
+  context: string | null;
+  providersInstalled: string[];
+  problem: string | null;
+}
+
+export const api = {
+  appInfo: () => invoke<AppInfo>("app_info"),
+  getSettings: () => invoke<Settings>("get_settings"),
+  updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
+  exportSettings: (path: string) => invoke<void>("export_settings", { path }),
+  importSettings: (path: string) => invoke<Settings>("import_settings", { path }),
+  ddevInfo: () => invoke<DdevInfo>("ddev_info"),
+  engineStatus: () => invoke<EngineStatus>("engine_status"),
+  listProjects: () => invoke<Project[]>("list_projects"),
+  runAction: (action: Action, project?: string) =>
+    invoke<JobStarted>("run_action", { action, project: project ?? null }),
+  commandPreview: (action: Action, project?: string) =>
+    invoke<string>("command_preview", { action, project: project ?? null }),
+  openProjectFolder: (name: string) => invoke<void>("open_project_folder", { name }),
+};
+
+/** Errors from Rust arrive as plain strings written for humans. */
+export function errorMessage(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e instanceof Error) return e.message;
+  return "Something went wrong.";
+}

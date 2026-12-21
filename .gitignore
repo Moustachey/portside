@@ -1,0 +1,25 @@
+# Dependencies & builds
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Secrets — never commit signing keys
+*.key
+*.key.pub
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log
+
+# Private planning files — kept on your computer, never pushed
+CLAUDE.md
+docs/PRODUCT_BRIEF.md
+docs/DECISIONS.md
+private/

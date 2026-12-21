@@ -1,0 +1,121 @@
+//! Desktop integration: menu bar / tray icon, Dock / taskbar visibility,
+//! and window show/hide behaviour.
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+use crate::settings::{CloseBehaviour, Settings, SettingsState};
+
+pub const TRAY_ID: &str = "portside-tray";
+pub const MAIN_WINDOW: &str = "main";
+/// Emitted when a tray menu item asks the UI/backend to run an action.
+pub const EVENT_TRAY_ACTION: &str = "tray://action";
+
+pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+pub fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<TrayIcon<R>> {
+    let open = MenuItem::with_id(app, "open", "Open Portside", true, None::<&str>)?;
+    let start_all = MenuItem::with_id(app, "start-all", "Start all sites", true, None::<&str>)?;
+    let stop_all = MenuItem::with_id(app, "stop-all", "Stop all sites", true, None::<&str>)?;
+    let poweroff = MenuItem::with_id(app, "poweroff", "Power off DDEV", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Portside", true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(
+        app,
+        &[&open, &sep1, &start_all, &stop_all, &poweroff, &sep2, &quit],
+    )?;
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("Portside")
+        .menu(&menu)
+        // macOS convention: clicking a menu bar icon opens its menu.
+        // Windows/Linux convention: left-click opens the app, right-click the menu.
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => show_main_window(app),
+            "quit" => app.exit(0),
+            action @ ("start-all" | "stop-all" | "poweroff") => {
+                let _ = app.emit(EVENT_TRAY_ACTION, action.to_string());
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if cfg!(target_os = "macos") {
+                return;
+            }
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    #[cfg(target_os = "macos")]
+    {
+        // A monochrome template icon adapts to light/dark menu bars.
+        let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+        builder = builder.icon(icon).icon_as_template(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if let Some(icon) = app.default_window_icon() {
+        // Full-colour icon: readable on both light and dark taskbars.
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)
+}
+
+/// Apply the tray / Dock / taskbar visibility settings immediately.
+pub fn apply_visibility<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_visible(settings.show_tray_icon);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::ActivationPolicy;
+        let policy = if settings.show_in_taskbar {
+            ActivationPolicy::Regular
+        } else {
+            ActivationPolicy::Accessory
+        };
+        let _ = app.set_activation_policy(policy);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = win.set_skip_taskbar(!settings.show_in_taskbar);
+    }
+}
+
+/// Decide what closing the main window does.
+pub fn handle_close_requested<R: Runtime>(window: &tauri::Window<R>, api: &tauri::CloseRequestApi) {
+    if window.label() != MAIN_WINDOW {
+        return;
+    }
+    let app = window.app_handle();
+    let settings = app
+        .state::<SettingsState>()
+        .0
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    let keep_running =
+        settings.close_behaviour == CloseBehaviour::KeepRunning && settings.show_tray_icon;
+    if keep_running {
+        api.prevent_close();
+        let _ = window.hide();
+    } else {
+        app.exit(0);
+    }
+}

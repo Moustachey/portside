@@ -1,0 +1,60 @@
+// Tracks long-running DDEV commands and their streamed output.
+import { listen } from "@tauri-apps/api/event";
+import type { JobStarted } from "./api";
+
+export interface Job {
+  id: number;
+  title: string;
+  command: string;
+  lines: { stream: "stdout" | "stderr"; line: string }[];
+  status: "running" | "succeeded" | "failed";
+  project?: string;
+}
+
+const MAX_LINES = 2000;
+
+class JobStore {
+  jobs = $state<Job[]>([]);
+  private onFinished: ((job: Job) => void)[] = [];
+
+  get running() {
+    return this.jobs.filter((j) => j.status === "running");
+  }
+
+  add(started: JobStarted, title: string, project?: string) {
+    this.jobs.unshift({
+      id: started.jobId,
+      title,
+      command: started.command,
+      lines: [],
+      status: "running",
+      project,
+    });
+    this.jobs = this.jobs.slice(0, 20);
+  }
+
+  isBusy(project: string) {
+    return this.jobs.some((j) => j.status === "running" && (j.project === project || !j.project));
+  }
+
+  whenFinished(cb: (job: Job) => void) {
+    this.onFinished.push(cb);
+  }
+
+  async listen() {
+    await listen<{ jobId: number; stream: "stdout" | "stderr"; line: string }>("job://output", (e) => {
+      const job = this.jobs.find((j) => j.id === e.payload.jobId);
+      if (!job) return;
+      job.lines.push({ stream: e.payload.stream, line: e.payload.line });
+      if (job.lines.length > MAX_LINES) job.lines.splice(0, job.lines.length - MAX_LINES);
+    });
+    await listen<{ jobId: number; success: boolean }>("job://finished", (e) => {
+      const job = this.jobs.find((j) => j.id === e.payload.jobId);
+      if (!job) return;
+      job.status = e.payload.success ? "succeeded" : "failed";
+      for (const cb of this.onFinished) cb(job);
+    });
+  }
+}
+
+export const jobs = new JobStore();
