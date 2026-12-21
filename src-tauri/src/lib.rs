@@ -63,6 +63,8 @@ pub fn run() {
             commands::add_existing_site,
             commands::site_login,
             commands::resume_site,
+            commands::list_starters,
+            commands::admin_links,
             commands::apply_fix,
             commands::list_packs,
             commands::set_pack_enabled,

@@ -116,7 +116,17 @@ export interface Explanation {
   fix: FixId | null;
 }
 
-export type SiteKind = "php" | "static" | "wordpress";
+/** "php", "static", or a Pack starter key like "pack-id/starter-id". */
+export type SiteTemplate = string;
+
+export interface StarterInfo {
+  key: string;
+  label: string;
+  description: string;
+  packId: string;
+  packName: string;
+  available: boolean;
+}
 
 export interface SiteLogin {
   user: string;
@@ -139,10 +149,12 @@ export const api = {
   engineStatus: () => invoke<EngineStatus>("engine_status"),
   engineRecommendation: (usage: Usage) => invoke<Recommendation>("engine_recommendation", { usage }),
   sitesFolder: () => invoke<string>("sites_folder"),
-  createSite: (name: string, kind: SiteKind, parent: string | null) =>
-    invoke<SiteCreated>("create_site", { name, kind, parent }),
-  resumeSite: (name: string, kind: SiteKind, folder: string) =>
-    invoke<JobStarted>("resume_site", { name, kind, folder }),
+  createSite: (name: string, template: SiteTemplate, parent: string | null) =>
+    invoke<SiteCreated>("create_site", { name, template, parent }),
+  resumeSite: (name: string, template: SiteTemplate, folder: string) =>
+    invoke<JobStarted>("resume_site", { name, template, folder }),
+  listStarters: () => invoke<StarterInfo[]>("list_starters"),
+  adminLinks: () => invoke<Record<string, string>>("admin_links"),
   addExistingSite: (folder: string) => invoke<JobStarted>("add_existing_site", { folder }),
   siteLogin: (name: string) => invoke<SiteLogin | null>("site_login", { name }),
   runDoctor: () => invoke<Check[]>("run_doctor"),

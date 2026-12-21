@@ -1,16 +1,14 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-  import { api, errorMessage, type SiteKind, type SiteLogin } from "../lib/api";
+  import { api, errorMessage, type SiteLogin, type SiteTemplate, type StarterInfo } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
 
   let {
-    wordpressOn,
     onClose,
     onCreated,
     onPacksChanged,
   }: {
-    wordpressOn: boolean;
     onClose: () => void;
     onCreated: (name: string, login: SiteLogin | null) => void;
     onPacksChanged: () => void;
@@ -18,16 +16,19 @@
 
   let dialog: HTMLDialogElement;
   let name = $state("");
-  let kind = $state<SiteKind>("php");
+  let kind = $state<SiteTemplate>("php");
+  let starters = $state<StarterInfo[]>([]);
   let parent = $state("");
   let error = $state<string | null>(null);
   let busy = $state(false);
 
-  const kinds: { id: SiteKind; label: string; hint: string }[] = [
-    { id: "wordpress", label: "WordPress", hint: "Downloaded and installed for you, ready to log in." },
+  type KindOption = { id: SiteTemplate; label: string; hint: string; starter?: StarterInfo };
+  // Basic kinds are built in. Everything else comes from Packs.
+  const kinds = $derived<KindOption[]>([
     { id: "php", label: "PHP", hint: "An empty PHP site with a starter page." },
     { id: "static", label: "Static HTML", hint: "Plain HTML, CSS and JavaScript files." },
-  ];
+    ...starters.map((st) => ({ id: st.key, label: st.label, hint: st.description, starter: st })),
+  ]);
 
   /** Turn whatever is typed into a valid web-address name. */
   function slug(text: string) {
@@ -43,11 +44,19 @@
   const sep = $derived(parent.includes("\\") ? "\\" : "/");
   const folder = $derived(parent && finalName ? `${parent.replace(/[\\/]+$/, "")}${sep}${finalName}` : parent);
 
-  const locked = (id: SiteKind) => id === "wordpress" && !wordpressOn;
+  const locked = (k: KindOption) => !!k.starter && !k.starter.available;
+
+  async function loadStarters() {
+    try {
+      starters = await api.listStarters();
+    } catch {
+      starters = [];
+    }
+  }
 
   onMount(() => {
-    if (wordpressOn) kind = "wordpress";
     dialog.showModal();
+    loadStarters();
     api.sitesFolder().then((p) => (parent ||= p));
   });
 
@@ -56,11 +65,13 @@
     if (typeof picked === "string") parent = picked;
   }
 
-  async function switchOnWordPress() {
+  async function switchOnPack(k: KindOption) {
+    if (!k.starter) return;
     try {
-      await api.setPackEnabled("wordpress", true);
+      await api.setPackEnabled(k.starter.packId, true);
       onPacksChanged();
-      kind = "wordpress";
+      await loadStarters();
+      kind = k.id;
     } catch (e) {
       error = errorMessage(e);
     }
@@ -124,23 +135,23 @@
 
     <div class="buttons">
       <button type="button" class="btn" onclick={() => dialog.close()}>Cancel</button>
-      <button type="submit" class="btn btn-primary" disabled={busy || !finalName || (kind === "wordpress" && !wordpressOn)}>
+      <button type="submit" class="btn btn-primary" disabled={busy || !finalName || locked(kinds.find((k) => k.id === kind) ?? kinds[0])}>
         {busy ? "Creating…" : "Create site"}
       </button>
     </div>
   </form>
 </dialog>
 
-{#snippet kindOption(k: { id: SiteKind; label: string; hint: string })}
+{#snippet kindOption(k: KindOption)}
   <label class={["kind", { selected: kind === k.id }]}>
-    <input type="radio" name="kind" value={k.id} bind:group={kind} disabled={locked(k.id)} />
+    <input type="radio" name="kind" value={k.id} bind:group={kind} disabled={locked(k)} />
     <span>
       <strong>{k.label}</strong>
       <span class="hint muted">{k.hint}</span>
-      {#if locked(k.id)}
+      {#if locked(k)}
         <span class="hint">
-          Needs the WordPress Pack.
-          <button type="button" class="linkish" onclick={switchOnWordPress}>Switch it on</button>
+          Part of the {k.starter?.packName}.
+          <button type="button" class="linkish" onclick={() => switchOnPack(k)}>Switch it on</button>
         </span>
       {/if}
     </span>

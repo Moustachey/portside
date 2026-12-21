@@ -1,13 +1,17 @@
 <script lang="ts">
   import { copyText } from "../lib/clipboard";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import { api, errorMessage, type Action, type Project } from "../lib/api";
+  import { api, errorMessage, type Action, type Project, type SiteLogin } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
   import StatusBadge from "./StatusBadge.svelte";
   import CopyCommand from "./CopyCommand.svelte";
   import { projectTypeLabel } from "../lib/labels";
 
-  let { project, onError }: { project: Project; onError: (msg: string) => void } = $props();
+  let {
+    project,
+    onError,
+    adminLinks = {},
+  }: { project: Project; onError: (msg: string) => void; adminLinks?: Record<string, string> } = $props();
 
   const running = $derived(project.status.toLowerCase().startsWith("running"));
   const busy = $derived(jobs.isBusy(project.name));
@@ -42,11 +46,16 @@
     }
   }
 
+  // Only sites Portside set up have a saved admin login.
+  let login = $state<SiteLogin | null>(null);
+  $effect(() => {
+    api.siteLogin(project.name).then((l) => (login = l)).catch(() => (login = null));
+  });
+
   let passwordCopied = $state(false);
-  async function copyWpPassword() {
+  async function copyPassword() {
     try {
-      const login = await api.siteLogin(project.name);
-      if (!login) return onError("Portside doesn't have a saved login for this site.");
+      if (!login) return;
       passwordCopied = await copyText(login.password);
       setTimeout(() => (passwordCopied = false), 1500);
     } catch (e) {
@@ -54,7 +63,10 @@
     }
   }
 
-  const adminUrl = $derived(project.type.startsWith("wordpress") && url ? `${url.replace(/\/$/, "")}/wp-admin/` : null);
+  const adminUrl = $derived.by(() => {
+    const path = adminLinks[(project.type ?? "").toLowerCase()];
+    return path && url ? `${url.replace(/\/$/, "")}${path}` : null;
+  });
 </script>
 
 <article class="card site" aria-label="Site {project.name}">
@@ -82,8 +94,10 @@
     {/if}
     <button class="btn" onclick={() => url && open(url)} disabled={!running || !url}>Open site</button>
     {#if adminUrl}
-      <button class="btn" onclick={() => open(adminUrl)} disabled={!running}>WP Admin</button>
-      <button class="btn" onclick={copyWpPassword} title="Copy the WordPress admin password">
+      <button class="btn" onclick={() => open(adminUrl)} disabled={!running}>Admin</button>
+    {/if}
+    {#if login}
+      <button class="btn" onclick={copyPassword} title="Copy the admin password">
         {passwordCopied ? "Copied" : "Password"}
       </button>
     {/if}

@@ -9,12 +9,13 @@ use crate::ddev::{self, Action, JobStarted, Project};
 use crate::doctor::{self, Check, FixId};
 use crate::engine::{self, EngineStatus};
 use crate::error::{AppError, AppResult};
-use crate::packs::{self, PackEntry};
+use crate::packs::{self, PackEntry, StarterDef, StarterInfo};
 use crate::paths;
 use crate::recommend::{self, Inputs, Recommendation, Usage};
 use crate::settings::{self, Settings, SettingsState};
 use crate::shell;
-use crate::sites::{self, Logins, SiteKind, SiteLogin};
+use crate::sites::{self, BasicKind, Logins, SiteLogin};
+use std::collections::BTreeMap;
 
 fn current_settings(state: &State<SettingsState>) -> Settings {
     state.0.lock().map(|s| s.clone()).unwrap_or_default()
@@ -116,7 +117,7 @@ pub async fn engine_status() -> EngineStatus {
     engine::status().await
 }
 
-/// Which engine Portside would suggest on this computer (brief §4.0).
+/// Which engine Portside would suggest on this computer.
 #[tauri::command]
 pub async fn engine_recommendation(usage: Option<Usage>) -> Recommendation {
     let status = engine::status().await;
@@ -276,24 +277,76 @@ pub struct SiteCreated {
     login: Option<SiteLogin>,
 }
 
+/// What a new site is made from: a basic kind, or "<pack>/<starter>".
+enum Template {
+    Basic(BasicKind),
+    Starter(StarterDef),
+}
+
+fn resolve_template(app: &AppHandle, settings: &Settings, template: &str) -> AppResult<Template> {
+    match template {
+        "php" => Ok(Template::Basic(BasicKind::Php)),
+        "static" => Ok(Template::Basic(BasicKind::Static)),
+        key => {
+            let dir = packs_dir(app)?;
+            packs::find_starter(Some(&dir), &settings.enabled_packs, key)
+                .map(Template::Starter)
+                .ok_or_else(|| {
+                    AppError::InvalidSettings(
+                        "That starter isn't available. Switch on its Pack in Settings.".into(),
+                    )
+                })
+        }
+    }
+}
+
+fn plan_for(
+    template: &Template,
+    name: &str,
+    dir: &std::path::Path,
+    login: Option<&SiteLogin>,
+) -> Vec<ddev::Step> {
+    match template {
+        Template::Basic(_) => sites::plan_basic(name, dir),
+        Template::Starter(st) => sites::plan_starter(st, name, dir, login),
+    }
+}
+
+/// Starters from Packs, for the New site dialog.
+#[tauri::command]
+pub fn list_starters(app: AppHandle, state: State<SettingsState>) -> AppResult<Vec<StarterInfo>> {
+    let dir = packs_dir(&app)?;
+    Ok(packs::starters(
+        Some(&dir),
+        &current_settings(&state).enabled_packs,
+    ))
+}
+
+/// Admin paths by project type, from switched-on Packs.
+#[tauri::command]
+pub fn admin_links(
+    app: AppHandle,
+    state: State<SettingsState>,
+) -> AppResult<BTreeMap<String, String>> {
+    let dir = packs_dir(&app)?;
+    Ok(packs::admin_links(
+        Some(&dir),
+        &current_settings(&state).enabled_packs,
+    ))
+}
+
 /// Create a new site and start it. Checks run before anything is written.
 #[tauri::command]
 pub async fn create_site(
     app: AppHandle,
     state: State<'_, SettingsState>,
     name: String,
-    kind: SiteKind,
+    template: String,
     parent: Option<String>,
 ) -> AppResult<SiteCreated> {
     let settings = current_settings(&state);
     sites::validate_new_name(&name)?;
-    if let Some(pack) = kind.required_pack() {
-        if !packs::is_enabled(pack, &settings.enabled_packs) {
-            return Err(AppError::InvalidSettings(
-                "Switch on the WordPress Pack in Settings to create WordPress sites.".into(),
-            ));
-        }
-    }
+    let tpl = resolve_template(&app, &settings, &template)?;
     let bin = ddev_binary(&state)?;
     if ddev::list(&bin).await?.iter().any(|p| p.name == name) {
         return Err(AppError::InvalidSettings(format!(
@@ -304,22 +357,25 @@ pub async fn create_site(
         .map(PathBuf::from)
         .unwrap_or_else(|| effective_sites_folder(&settings));
     let dir = sites::prepare_folder(&parent, &name)?;
-    if let Some((file, contents)) = sites::starter_file(kind, &name) {
+    if let Template::Basic(kind) = tpl {
+        let (file, contents) = sites::starter_file(kind, &name);
         std::fs::write(dir.join(file), contents)?;
     }
-    let login = if kind == SiteKind::Wordpress {
-        let login = SiteLogin {
-            user: sites::WP_ADMIN_USER.into(),
-            password: sites::generate_password(),
-        };
-        // Saved first, so the login is never lost even if a later step fails.
-        Logins::new(&app.path().app_data_dir()?).save(&name, &login)?;
-        Some(login)
-    } else {
-        None
+    let login = match &tpl {
+        Template::Starter(st) if st.login => {
+            let login = SiteLogin {
+                user: sites::ADMIN_USER.into(),
+                password: sites::generate_password(),
+            };
+            // Saved first, so the login is never lost even if a later step fails.
+            Logins::new(&app.path().app_data_dir()?).save(&name, &login)?;
+            Some(login)
+        }
+        _ => None,
     };
-    let steps = sites::plan(kind, &name, &dir, login.as_ref());
-    let job = ddev::spawn_steps(&app, bin, steps.clone(), sites::preview(&steps))?;
+    let steps = plan_for(&tpl, &name, &dir, login.as_ref());
+    let preview = sites::preview(&steps, login.as_ref().map(|l| l.password.as_str()));
+    let job = ddev::spawn_steps(&app, bin, steps, preview)?;
     Ok(SiteCreated {
         job,
         folder: dir.display().to_string(),
@@ -342,10 +398,11 @@ pub async fn add_existing_site(
     }
     let bin = ddev_binary(&state)?;
     let steps = sites::plan_existing(&dir);
-    ddev::spawn_steps(&app, bin, steps.clone(), sites::preview(&steps))
+    let preview = sites::preview(&steps, None);
+    ddev::spawn_steps(&app, bin, steps, preview)
 }
 
-/// The saved WordPress login for a site Portside created, if any.
+/// The saved admin login for a site Portside created, if any.
 #[tauri::command]
 pub fn site_login(app: AppHandle, name: String) -> AppResult<Option<SiteLogin>> {
     Ok(Logins::new(&app.path().app_data_dir()?).get(&name))
@@ -357,9 +414,10 @@ pub async fn resume_site(
     app: AppHandle,
     state: State<'_, SettingsState>,
     name: String,
-    kind: SiteKind,
+    template: String,
     folder: String,
 ) -> AppResult<JobStarted> {
+    let settings = current_settings(&state);
     sites::validate_new_name(&name)?;
     let dir = PathBuf::from(&folder);
     if !dir.is_dir() {
@@ -367,12 +425,10 @@ pub async fn resume_site(
             "The folder for \"{name}\" is missing. Create the site again."
         )));
     }
-    let login = if kind == SiteKind::Wordpress {
-        Logins::new(&app.path().app_data_dir()?).get(&name)
-    } else {
-        None
-    };
+    let tpl = resolve_template(&app, &settings, &template)?;
+    let login = Logins::new(&app.path().app_data_dir()?).get(&name);
+    let steps = sites::resume(plan_for(&tpl, &name, &dir, login.as_ref()), &dir);
     let bin = ddev_binary(&state)?;
-    let steps = sites::plan_resume(kind, &name, &dir, login.as_ref());
-    ddev::spawn_steps(&app, bin, steps.clone(), sites::preview(&steps))
+    let preview = sites::preview(&steps, login.as_ref().map(|l| l.password.as_str()));
+    ddev::spawn_steps(&app, bin, steps, preview)
 }

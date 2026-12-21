@@ -7,11 +7,13 @@
     settings,
     info,
     onChange,
+    onPacksChanged,
     onCheckUpdates,
   }: {
     settings: Settings;
     info: AppInfo;
     onChange: (s: Settings) => void;
+    onPacksChanged: () => void;
     onCheckUpdates: () => void;
   } = $props();
 
@@ -122,7 +124,7 @@
     </label>
   </section>
 
-  <PacksSection onToggled={async () => onChange(await api.getSettings())} />
+  <PacksSection onToggled={onPacksChanged} />
 
   <section class="card pad">
     <h2>Updates</h2>

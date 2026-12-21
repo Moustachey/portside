@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "laravel",
+  "name": "Laravel Pack",
+  "version": "0.1.0",
+  "description": "Adds a one-click Laravel starter: a fresh Laravel app, set up and running.",
+  "author": "Portside",
+  "homepage": "https://github.com/Moustachey/portside/tree/main/packs/laravel",
+  "stacks": ["laravel"],
+  "permissions": ["run-ddev", "write-project-files", "network"],
+  "ddevAddons": [],
+  "starters": [
+    {
+      "id": "laravel",
+      "label": "Laravel",
+      "description": "A fresh Laravel app, set up for you.",
+      "steps": [
+        { "args": ["config", "--project-name={name}", "--project-type=laravel", "--docroot=public"], "doneWhen": ".ddev/config.yaml" },
+        { "args": ["start", "-y"] },
+        { "args": ["composer", "create-project", "laravel/laravel"], "doneWhen": "artisan" }
+      ]
+    }
+  ]
+}

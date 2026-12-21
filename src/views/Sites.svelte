@@ -18,7 +18,7 @@
     onRefresh,
     onGlobalAction,
     onError,
-    wordpressOn,
+    adminLinks,
     onPacksChanged,
   }: {
     projects: Project[];
@@ -28,7 +28,7 @@
     onRefresh: () => void;
     onGlobalAction: (action: Action) => void;
     onError: (msg: string) => void;
-    wordpressOn: boolean;
+    adminLinks: Record<string, string>;
     onPacksChanged: () => void;
   } = $props();
 
@@ -86,7 +86,7 @@
   {#if newLogin}
     <div class="notice login card" role="status">
       <div>
-        <strong>WordPress login for {newLogin.site}</strong>
+        <strong>Admin login for {newLogin.site}</strong>
         <p>User <span class="mono">{newLogin.login.user}</span>, password <span class="mono selectable">{newLogin.login.password}</span>. Portside remembers it for you.</p>
       </div>
       <div class="row">
@@ -98,7 +98,6 @@
 
   {#if creating}
     <NewSiteDialog
-      {wordpressOn}
       {onPacksChanged}
       onClose={() => (creating = false)}
       onCreated={(site, login) => {
@@ -139,7 +138,7 @@
     {#if projects.length}
       <div class="grid">
         {#each shown as project (project.name)}
-          <SiteCard {project} {onError} />
+          <SiteCard {project} {onError} {adminLinks} />
         {/each}
       </div>
     {/if}
@@ -155,7 +154,7 @@
   {:else}
     <div class="grid">
       {#each shown as project (project.name)}
-        <SiteCard {project} {onError} />
+        <SiteCard {project} {onError} {adminLinks} />
       {/each}
     </div>
   {/if}

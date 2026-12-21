@@ -1,29 +1,28 @@
 # Portside
 
-An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small, quiet, and built for everyone from first-time WordPress builders to hand-coding pros.
+An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small, quiet, and built for everyone from first-time site builders to hand-coding pros.
 
-> **Status: Stage 0 (foundations).** Not ready for daily use yet. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status: early development.** Not ready for daily use yet. See the [roadmap](docs/ROADMAP.md).
 
-## What works today (Stage 0)
+## What works today
 
-- Create a site in one click: PHP, static HTML, or WordPress (with the WordPress Pack switched on).
+- Create a site in one click: PHP or static HTML, or a starter from a Pack (for example Laravel or WordPress).
 - Add a folder you already have as a site.
 - Lists your existing DDEV projects with live status.
 - Start, stop, restart a site; start all / stop all / power off DDEV.
-- Open the site, WP Admin and Mailpit in **your default browser** (any browser).
+- Open the site and Mailpit in **your default browser** (any browser), plus the admin area where a Pack adds one.
 - Open the project folder.
 - "Copy as DDEV command" for every action, with streamed command output.
-- Status page: container engine (Docker context, version, installed apps), DDEV detection, and a recommended engine for your computer.
-- Health page: checks DDEV, Docker, web ports, disk space, site addresses and HTTPS, with fix buttons (for example, Start Docker).
+- Health page: checks DDEV, Docker, web ports, disk space, site addresses and HTTPS, with fix buttons (for example, Start Docker), plus a recommended container engine for your computer.
 - When something fails, Portside explains why in plain English and offers a fix or Try again.
-- Packs: optional features you switch on in Settings. All are off by default.
+- Packs: optional features for the platforms you use, switched on in Settings. All are off by default, and nothing platform-specific is built into the core.
 - Menu bar (macOS) / system tray (Windows, Linux) icon with quick actions.
 - Show or hide Portside in the menu bar/tray and in the Dock/taskbar.
 - Light / dark theme that follows your computer by default.
 - Settings export and import.
 - Automatic updates from GitHub Releases.
 
-Requires DDEV and a Docker provider to be installed already. Stage 1 installs and repairs them for you, so you'll never need a terminal.
+For now, DDEV and a Docker provider need to be installed already. First-run setup will install and repair them for you, so you'll never need a terminal.
 
 ## Principles
 
@@ -53,7 +52,7 @@ src/                 Svelte UI (design tokens in src/styles/tokens.css)
 src-tauri/           Rust core: DDEV wrapper, engine detection, settings, tray
 addons/              Portside's own DDEV add-ons (one folder each)
 packs/               Built-in Packs: optional Portside features (see packs/README.md)
-docs/                Product brief, roadmap, decisions, release guide
+docs/                Roadmap and release guide
 scripts/             Build helpers (icons, installer size budget)
 .github/workflows/   CI and release (signed builds + auto-update manifest)
 ```

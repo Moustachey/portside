@@ -1,8 +1,12 @@
 //! Creating new sites and adding existing folders.
 //!
-//! The plan for each kind of site is a pure function, so it can be tested
-//! without DDEV. Folder setup happens before the job starts, so mistakes
-//! (bad name, folder already used) are reported straight away.
+//! The core knows two simple kinds of site (PHP and static HTML). Every
+//! platform-specific starter comes from a Pack manifest: the core only runs
+//! the `ddev` steps the Pack describes, so no platform is built in.
+//!
+//! Plans are pure functions, so they can be tested without DDEV. Folder
+//! setup happens before the job starts, so mistakes (bad name, folder
+//! already used) are reported straight away.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -11,29 +15,19 @@ use std::path::{Path, PathBuf};
 
 use crate::ddev::Step;
 use crate::error::{AppError, AppResult};
+use crate::packs::StarterDef;
 
+/// The two kinds of site the core can make on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum SiteKind {
+pub enum BasicKind {
     /// A plain PHP site with an index.php.
     Php,
     /// Plain HTML files.
     Static,
-    /// WordPress, downloaded and installed. Needs the WordPress Pack.
-    Wordpress,
 }
 
-impl SiteKind {
-    /// Pack that must be switched on to create this kind of site.
-    pub fn required_pack(self) -> Option<&'static str> {
-        match self {
-            SiteKind::Wordpress => Some("wordpress"),
-            _ => None,
-        }
-    }
-}
-
-/// Login details for a new WordPress site.
+/// Admin login details for a new site, where the platform has one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SiteLogin {
@@ -41,8 +35,7 @@ pub struct SiteLogin {
     pub password: String,
 }
 
-pub const WP_ADMIN_USER: &str = "admin";
-const WP_ADMIN_EMAIL: &str = "admin@example.test";
+pub const ADMIN_USER: &str = "admin";
 
 /// New site names become web addresses (name.ddev.site), so they follow
 /// hostname rules: lower case letters, digits and hyphens.
@@ -62,7 +55,7 @@ pub fn validate_new_name(name: &str) -> AppResult<()> {
     }
 }
 
-/// A random password for a local WordPress admin. Not for production use:
+/// A random password for a local site's admin. Not for production use:
 /// it only protects a site on this computer.
 pub fn generate_password() -> String {
     const CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -88,77 +81,73 @@ pub fn generate_password() -> String {
     out
 }
 
-/// Starter files for a new site, written before DDEV runs.
-pub fn starter_file(kind: SiteKind, name: &str) -> Option<(&'static str, String)> {
+/// Starter page for a basic site, written before DDEV runs.
+pub fn starter_file(kind: BasicKind, name: &str) -> (&'static str, String) {
     match kind {
-        SiteKind::Php => Some((
+        BasicKind::Php => (
             "index.php",
             format!(
                 "<?php\n// {name}: made with Portside. Replace this file with your site.\necho '<h1>{name} is running</h1><p>PHP ' . PHP_VERSION . '</p>';\n"
             ),
-        )),
-        SiteKind::Static => Some((
+        ),
+        BasicKind::Static => (
             "index.html",
             format!(
                 "<!doctype html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"><title>{name}</title></head>\n<body>\n  <h1>{name} is running</h1>\n  <p>Made with Portside. Replace this file with your site.</p>\n</body>\n</html>\n"
             ),
-        )),
-        SiteKind::Wordpress => None,
+        ),
     }
 }
 
-/// The DDEV steps that set up and start a new site in `dir`.
-pub fn plan(kind: SiteKind, name: &str, dir: &Path, login: Option<&SiteLogin>) -> Vec<Step> {
+/// Steps for a basic site.
+pub fn plan_basic(name: &str, dir: &Path) -> Vec<Step> {
     let project = format!("--project-name={name}");
-    match kind {
-        SiteKind::Php | SiteKind::Static => vec![
-            Step::new(&["config", &project, "--project-type=php", "--docroot=."]).in_dir(dir),
-            Step::new(&["start", "-y"]).in_dir(dir),
-        ],
-        SiteKind::Wordpress => {
-            let login = login.cloned().unwrap_or(SiteLogin {
-                user: WP_ADMIN_USER.into(),
-                password: String::new(),
-            });
-            let title = format!("--title={name}");
-            let user = format!("--admin_user={}", login.user);
-            let password = format!("--admin_password={}", login.password);
-            let email = format!("--admin_email={WP_ADMIN_EMAIL}");
-            vec![
-                Step::new(&["config", &project, "--project-type=wordpress"]).in_dir(dir),
-                Step::new(&["start", "-y"]).in_dir(dir),
-                Step::new(&["wp", "core", "download"]).in_dir(dir),
-                // DDEV runs this inside the site's container, where the
-                // variable holds the site's real address (ports included).
-                Step::new(&[
-                    "wp",
-                    "core",
-                    "install",
-                    "--url=$DDEV_PRIMARY_URL",
-                    &title,
-                    &user,
-                    &password,
-                    &email,
-                    "--skip-email",
-                ])
-                .in_dir(dir),
-            ]
-        }
-    }
+    vec![
+        Step::new(&["config", &project, "--project-type=php", "--docroot=."])
+            .in_dir(dir)
+            .done_when(".ddev/config.yaml"),
+        Step::new(&["start", "-y"]).in_dir(dir),
+    ]
 }
 
-/// Pick up a new site where it stopped: skip the steps whose results are
-/// already on disk. Safe to run more than once.
-pub fn plan_resume(kind: SiteKind, name: &str, dir: &Path, login: Option<&SiteLogin>) -> Vec<Step> {
-    let configured = dir.join(".ddev").join("config.yaml").exists();
-    let downloaded = dir.join("wp-includes").is_dir();
-    plan(kind, name, dir, login)
-        .into_iter()
-        .filter(|s| match s.args.first().map(String::as_str) {
-            Some("config") => !configured,
-            Some("wp") if s.args.get(2).map(String::as_str) == Some("download") => !downloaded,
-            _ => true,
+/// Steps for a starter from a Pack, with `{name}`, `{user}` and
+/// `{password}` filled in.
+pub fn plan_starter(
+    starter: &StarterDef,
+    name: &str,
+    dir: &Path,
+    login: Option<&SiteLogin>,
+) -> Vec<Step> {
+    let fill = |arg: &str| {
+        let mut a = arg.replace("{name}", name);
+        if let Some(l) = login {
+            a = a
+                .replace("{user}", &l.user)
+                .replace("{password}", &l.password);
+        }
+        a
+    };
+    starter
+        .steps
+        .iter()
+        .map(|def| {
+            let args: Vec<String> = def.args.iter().map(|a| fill(a)).collect();
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut step = Step::new(&refs).in_dir(dir);
+            if let Some(m) = &def.done_when {
+                step = step.done_when(m);
+            }
+            step
         })
+        .collect()
+}
+
+/// Drop the steps whose results are already on disk, so an interrupted
+/// setup picks up where it stopped. Safe to run more than once.
+pub fn resume(steps: Vec<Step>, dir: &Path) -> Vec<Step> {
+    steps
+        .into_iter()
+        .filter(|s| !s.done_marker.as_ref().is_some_and(|m| dir.join(m).exists()))
         .collect()
 }
 
@@ -176,9 +165,9 @@ pub fn plan_existing(dir: &Path) -> Vec<Step> {
     }
 }
 
-/// The terminal equivalent, for "Copy as DDEV command". Passwords are
-/// replaced so they never end up on the clipboard by accident.
-pub fn preview(steps: &[Step]) -> String {
+/// The terminal equivalent, for "Copy as DDEV command". The password, if
+/// any, is replaced so it never ends up on the clipboard by accident.
+pub fn preview(steps: &[Step], secret: Option<&str>) -> String {
     let dir = steps.iter().find_map(|s| s.cwd.as_ref());
     let cmds: Vec<String> = steps
         .iter()
@@ -187,12 +176,14 @@ pub fn preview(steps: &[Step]) -> String {
                 .args
                 .iter()
                 .map(|a| {
-                    if a.starts_with("--admin_password=") {
-                        "--admin_password=YOUR_PASSWORD".to_string()
-                    } else if a.contains(' ') || a.contains('$') {
+                    let a = match secret {
+                        Some(sec) if !sec.is_empty() => a.replace(sec, "YOUR_PASSWORD"),
+                        _ => a.clone(),
+                    };
+                    if a.contains(' ') || a.contains('$') {
                         format!("'{a}'")
                     } else {
-                        a.clone()
+                        a
                     }
                 })
                 .collect();
@@ -233,7 +224,7 @@ pub fn default_sites_folder() -> PathBuf {
     home.join("Sites")
 }
 
-/// Saved WordPress logins, kept in Portside's own data folder on this
+/// Saved admin logins, kept in Portside's own data folder on this
 /// computer only (readable by this user only on macOS and Linux).
 pub struct Logins {
     path: PathBuf,
@@ -278,11 +269,38 @@ impl Logins {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::packs::{self, StepDef};
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("portside-sites-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    fn demo_starter() -> StarterDef {
+        StarterDef {
+            id: "demo".into(),
+            label: "Demo".into(),
+            description: String::new(),
+            login: true,
+            steps: vec![
+                StepDef {
+                    args: vec!["config".into(), "--project-name={name}".into()],
+                    done_when: Some(".ddev/config.yaml".into()),
+                },
+                StepDef {
+                    args: vec!["start".into(), "-y".into()],
+                    done_when: None,
+                },
+                StepDef {
+                    args: vec![
+                        "exec".into(),
+                        "setup --user={user} --pass={password}".into(),
+                    ],
+                    done_when: Some("installed".into()),
+                },
+            ],
+        }
     }
 
     #[test]
@@ -315,9 +333,9 @@ mod tests {
     }
 
     #[test]
-    fn php_plan() {
+    fn basic_plan() {
         let dir = Path::new("/sites/demo");
-        let steps = plan(SiteKind::Php, "demo", dir, None);
+        let steps = plan_basic("demo", dir);
         assert_eq!(steps.len(), 2);
         assert_eq!(
             steps[0].args,
@@ -329,54 +347,71 @@ mod tests {
             ]
         );
         assert!(steps.iter().all(|s| s.cwd.as_deref() == Some(dir)));
-        assert!(starter_file(SiteKind::Php, "demo").unwrap().0 == "index.php");
-        assert!(starter_file(SiteKind::Static, "demo").unwrap().0 == "index.html");
+        assert_eq!(starter_file(BasicKind::Php, "demo").0, "index.php");
+        assert_eq!(starter_file(BasicKind::Static, "demo").0, "index.html");
     }
 
     #[test]
-    fn wordpress_plan_and_preview_hide_password() {
+    fn starter_plan_fills_placeholders_and_preview_hides_password() {
         let login = SiteLogin {
             user: "admin".into(),
-            password: "s3cret".into(),
+            password: "s3cretPW".into(),
         };
-        let steps = plan(
-            SiteKind::Wordpress,
+        let steps = plan_starter(
+            &demo_starter(),
             "blog",
             Path::new("/sites/blog"),
             Some(&login),
         );
-        assert_eq!(steps.len(), 4);
-        assert!(steps[3]
-            .args
-            .contains(&"--admin_password=s3cret".to_string()));
-        assert!(steps[3]
-            .args
-            .contains(&"--url=$DDEV_PRIMARY_URL".to_string()));
-        let p = preview(&steps);
-        assert!(!p.contains("s3cret"));
+        assert_eq!(steps[0].args[1], "--project-name=blog");
+        assert_eq!(steps[2].args[1], "setup --user=admin --pass=s3cretPW");
+        let p = preview(&steps, Some("s3cretPW"));
+        assert!(!p.contains("s3cretPW"));
+        assert!(p.contains("YOUR_PASSWORD"));
         assert!(p.starts_with("cd \"/sites/blog\" && ddev config"));
-        assert!(p.contains("'--url=$DDEV_PRIMARY_URL'"));
-        assert_eq!(SiteKind::Wordpress.required_pack(), Some("wordpress"));
-        assert_eq!(SiteKind::Php.required_pack(), None);
     }
 
     #[test]
     fn resume_skips_finished_steps() {
         let d = tmp("resume");
         std::fs::create_dir_all(d.join(".ddev")).unwrap();
-        std::fs::write(d.join(".ddev/config.yaml"), "name: blog\n").unwrap();
-        let login = SiteLogin {
-            user: "admin".into(),
-            password: "pw".into(),
-        };
-        let steps = plan_resume(SiteKind::Wordpress, "blog", &d, Some(&login));
+        std::fs::write(d.join(".ddev/config.yaml"), "").unwrap();
+        let steps = resume(plan_starter(&demo_starter(), "blog", &d, None), &d);
         let first: Vec<&str> = steps.iter().map(|s| s.args[0].as_str()).collect();
-        assert_eq!(first, vec!["start", "wp", "wp"], "config skipped");
-        std::fs::create_dir_all(d.join("wp-includes")).unwrap();
-        let steps = plan_resume(SiteKind::Wordpress, "blog", &d, Some(&login));
-        assert_eq!(steps.len(), 2, "download skipped too");
-        assert_eq!(steps[1].args[2], "install");
+        assert_eq!(first, vec!["start", "exec"]);
+        std::fs::write(d.join("installed"), "").unwrap();
+        assert_eq!(
+            resume(plan_starter(&demo_starter(), "blog", &d, None), &d).len(),
+            1
+        );
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn built_in_starters_plan_cleanly() {
+        let on: Vec<String> = vec!["wordpress".into(), "laravel".into()];
+        for info in packs::starters(None, &on) {
+            let st = packs::find_starter(None, &on, &info.key).unwrap();
+            let login = SiteLogin {
+                user: "admin".into(),
+                password: "pw".into(),
+            };
+            let steps = plan_starter(
+                &st,
+                "site",
+                Path::new("/s/site"),
+                st.login.then_some(&login),
+            );
+            assert!(!steps.is_empty());
+            for s in &steps {
+                assert!(
+                    s.args.iter().all(|a| !a.contains('{')),
+                    "{}: {:?}",
+                    info.key,
+                    s.args
+                );
+            }
+        }
     }
 
     #[test]

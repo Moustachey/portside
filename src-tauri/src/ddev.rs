@@ -200,6 +200,9 @@ static NEXT_JOB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 pub struct Step {
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
+    /// A path (relative to `cwd`) that exists once this step has done its
+    /// work. Lets an interrupted setup resume without repeating it.
+    pub done_marker: Option<String>,
 }
 
 impl Step {
@@ -207,10 +210,15 @@ impl Step {
         Self {
             args: args.iter().map(|a| a.to_string()).collect(),
             cwd: None,
+            done_marker: None,
         }
     }
     pub fn in_dir(mut self, dir: &Path) -> Self {
         self.cwd = Some(dir.to_path_buf());
+        self
+    }
+    pub fn done_when(mut self, marker: &str) -> Self {
+        self.done_marker = Some(marker.to_string());
         self
     }
 }
@@ -219,7 +227,16 @@ impl Step {
 /// events; returns immediately with a job id.
 pub fn spawn_job(app: &AppHandle, ddev: PathBuf, args: Vec<String>) -> AppResult<JobStarted> {
     let command = command_preview(&args);
-    spawn_steps(app, ddev, vec![Step { args, cwd: None }], command)
+    spawn_steps(
+        app,
+        ddev,
+        vec![Step {
+            args,
+            cwd: None,
+            done_marker: None,
+        }],
+        command,
+    )
 }
 
 /// Run `steps` one after another as a single job, stopping at the first
@@ -339,7 +356,7 @@ async fn run_step(
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = r#"{"level":"info","msg":"listing","raw":[{"approot":"/Users/me/Sites/demo","docroot":"","httpsurl":"https://demo.ddev.site","httpurl":"http://demo.ddev.site","mailpit_https_url":"https://demo.ddev.site:8026","mailpit_url":"http://demo.ddev.site:8025","mutagen_enabled":false,"name":"demo","nodejs_version":"22","primary_url":"https://demo.ddev.site","router":"traefik","router_disabled":false,"shortroot":"~/Sites/demo","status":"running","status_desc":"running","type":"wordpress","some_future_field":123}],"time":"2026-12-21T10:00:00Z"}"#;
+    const SAMPLE: &str = r#"{"level":"info","msg":"listing","raw":[{"approot":"/Users/me/Sites/demo","docroot":"","httpsurl":"https://demo.ddev.site","httpurl":"http://demo.ddev.site","mailpit_https_url":"https://demo.ddev.site:8026","mailpit_url":"http://demo.ddev.site:8025","mutagen_enabled":false,"name":"demo","nodejs_version":"22","primary_url":"https://demo.ddev.site","router":"traefik","router_disabled":false,"shortroot":"~/Sites/demo","status":"running","status_desc":"running","type":"laravel","some_future_field":123}],"time":"2026-12-21T10:00:00Z"}"#;
 
     #[test]
     fn parses_ddev_list_json() {
@@ -348,7 +365,7 @@ mod tests {
         let p = &projects[0];
         assert_eq!(p.name, "demo");
         assert_eq!(p.status, "running");
-        assert_eq!(p.project_type, "wordpress");
+        assert_eq!(p.project_type, "laravel");
         assert_eq!(p.primary_url, "https://demo.ddev.site");
     }
 

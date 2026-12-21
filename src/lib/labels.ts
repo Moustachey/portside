@@ -1,22 +1,22 @@
-// Friendly names for DDEV project types.
+// Friendly names for DDEV project types, in alphabetical order.
 const TYPE_LABELS: Record<string, string> = {
-  wordpress: "WordPress",
+  backdrop: "Backdrop",
+  cakephp: "CakePHP",
+  codeigniter: "CodeIgniter",
+  craftcms: "Craft CMS",
   drupal: "Drupal",
   drupal7: "Drupal 7",
   drupal10: "Drupal 10",
   drupal11: "Drupal 11",
+  generic: "Generic",
   laravel: "Laravel",
-  craftcms: "Craft CMS",
-  typo3: "TYPO3",
   magento2: "Magento 2",
+  php: "PHP",
   shopware6: "Shopware 6",
   silverstripe: "Silverstripe",
   symfony: "Symfony",
-  backdrop: "Backdrop",
-  cakephp: "CakePHP",
-  codeigniter: "CodeIgniter",
-  php: "PHP",
-  generic: "Generic",
+  typo3: "TYPO3",
+  wordpress: "WordPress",
 };
 
 export function projectTypeLabel(type: string): string {

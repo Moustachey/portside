@@ -23,6 +23,13 @@
   let update = $state<Update | null>(null);
   let updateProgress = $state<number | null>(null);
   let checks = $state<Check[]>([]);
+  let adminLinks = $state<Record<string, string>>({});
+
+  /** Packs add starters and admin links, so reload both when they change. */
+  async function packsChanged() {
+    onSettingsChange(await api.getSettings());
+    adminLinks = await api.adminLinks().catch(() => ({}));
+  }
   let checksAt = 0;
   const problemCount = $derived(checks.filter((c) => c.level === "problem").length);
 
@@ -116,6 +123,7 @@
       });
       unlisten.push(await listen<string>("tray://action", (e) => globalAction(e.payload as Action)));
       await refresh();
+      adminLinks = await api.adminLinks().catch(() => ({}));
       runChecks(true);
       if (s.checkUpdatesOnLaunch) checkUpdates();
     })();
@@ -179,13 +187,13 @@
         onRefresh={refresh}
         onGlobalAction={globalAction}
         onError={showError}
-        wordpressOn={settings?.enabledPacks.includes("wordpress") ?? false}
-        onPacksChanged={async () => onSettingsChange(await api.getSettings())}
+        {adminLinks}
+        onPacksChanged={packsChanged}
       />
     {:else if view === "health"}
       <Health {checks} onRecheck={() => runChecks(true)} />
     {:else if settings && info}
-      <SettingsView {settings} {info} onChange={onSettingsChange} onCheckUpdates={() => checkUpdates(true)} />
+      <SettingsView {settings} {info} onChange={onSettingsChange} onPacksChanged={packsChanged} onCheckUpdates={() => checkUpdates(true)} />
     {/if}
   </main>
 

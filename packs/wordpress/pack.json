@@ -3,10 +3,35 @@
   "id": "wordpress",
   "name": "WordPress Pack",
   "version": "0.1.0",
-  "description": "Create WordPress sites in one click. WordPress is downloaded and installed for you, with an admin login Portside remembers.",
+  "description": "Adds a one-click WordPress starter (downloaded and installed, with an admin login Portside remembers) and an Admin button for WordPress sites.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/wordpress",
   "stacks": ["wordpress"],
   "permissions": ["run-ddev", "write-project-files", "network"],
-  "ddevAddons": []
+  "ddevAddons": [],
+  "starters": [
+    {
+      "id": "wordpress",
+      "label": "WordPress",
+      "description": "Downloaded and installed, with an admin login ready.",
+      "login": true,
+      "steps": [
+        { "args": ["config", "--project-name={name}", "--project-type=wordpress"], "doneWhen": ".ddev/config.yaml" },
+        { "args": ["start", "-y"] },
+        { "args": ["wp", "core", "download"], "doneWhen": "wp-includes" },
+        {
+          "args": [
+            "wp", "core", "install",
+            "--url=$DDEV_PRIMARY_URL",
+            "--title={name}",
+            "--admin_user={user}",
+            "--admin_password={password}",
+            "--admin_email=admin@example.test",
+            "--skip-email"
+          ]
+        }
+      ]
+    }
+  ],
+  "adminLinks": { "wordpress": "/wp-admin/" }
 }

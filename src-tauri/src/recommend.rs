@@ -1,4 +1,4 @@
-//! Engine recommendation rules (product brief §4.0).
+//! Engine recommendation rules.
 //!
 //! This is a pure function on purpose: detection lives in `engine.rs`, and
 //! the rules here can be tested on every OS without touching the machine.

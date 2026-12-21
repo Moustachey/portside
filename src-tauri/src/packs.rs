@@ -5,6 +5,7 @@
 //! (UI panels, DDEV add-on installs) comes in a later stage.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -20,14 +21,72 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
 /// Packs compiled into the app, from the repo's `packs/` folder.
 const BUILT_IN: &[(&str, &str)] = &[
     ("hello", include_str!("../../packs/hello/pack.json")),
+    ("laravel", include_str!("../../packs/laravel/pack.json")),
     ("wordpress", include_str!("../../packs/wordpress/pack.json")),
 ];
 
-/// True when a built-in Pack is switched on and valid.
-pub fn is_enabled(id: &str, enabled: &[String]) -> bool {
-    list(None, enabled)
-        .iter()
-        .any(|p| p.folder == id && p.enabled)
+/// A starter as the New site dialog shows it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StarterInfo {
+    /// "<pack>/<starter>", what the UI sends back to create a site.
+    pub key: String,
+    pub label: String,
+    pub description: String,
+    pub pack_id: String,
+    pub pack_name: String,
+    /// False when its Pack is switched off.
+    pub available: bool,
+}
+
+/// Starters from every valid Pack, switched on or not, so the person can
+/// discover them. Only available ones can be used.
+pub fn starters(user_dir: Option<&Path>, enabled: &[String]) -> Vec<StarterInfo> {
+    let mut out: Vec<StarterInfo> = list(user_dir, enabled)
+        .into_iter()
+        .filter(|p| p.problems.is_empty())
+        .filter_map(|p| p.manifest.map(|m| (m, p.enabled)))
+        .flat_map(|(m, on)| {
+            m.starters
+                .iter()
+                .map(|st| StarterInfo {
+                    key: format!("{}/{}", m.id, st.id),
+                    label: st.label.clone(),
+                    description: st.description.clone(),
+                    pack_id: m.id.clone(),
+                    pack_name: m.name.clone(),
+                    available: on,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    out.sort_by_key(|s| s.label.to_lowercase());
+    out
+}
+
+/// Find a starter by key, only if its Pack is switched on and valid.
+pub fn find_starter(user_dir: Option<&Path>, enabled: &[String], key: &str) -> Option<StarterDef> {
+    let (pack, id) = key.split_once('/')?;
+    list(user_dir, enabled)
+        .into_iter()
+        .find(|p| p.folder == pack && p.enabled)?
+        .manifest?
+        .starters
+        .into_iter()
+        .find(|s| s.id == id)
+}
+
+/// Admin paths from switched-on Packs, by DDEV project type.
+pub fn admin_links(user_dir: Option<&Path>, enabled: &[String]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for p in list(user_dir, enabled).into_iter().filter(|p| p.enabled) {
+        if let Some(m) = p.manifest {
+            for (k, v) in m.admin_links {
+                out.entry(k).or_insert(v);
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -49,6 +108,120 @@ pub struct Manifest {
     pub permissions: Vec<String>,
     #[serde(default)]
     pub ddev_addons: Vec<String>,
+    /// One-click starter sites this Pack adds to the New site dialog.
+    #[serde(default)]
+    pub starters: Vec<StarterDef>,
+    /// Admin area path per DDEV project type, for the site card's Admin
+    /// button (e.g. `{"craftcms": "/admin"}`).
+    #[serde(default)]
+    pub admin_links: BTreeMap<String, String>,
+}
+
+/// A starter site described entirely in a Pack manifest. The core app runs
+/// these steps; it has no knowledge of any particular platform.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StarterDef {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    /// Generate an admin login and pass it to the steps as `{user}` and
+    /// `{password}`.
+    #[serde(default)]
+    pub login: bool,
+    pub steps: Vec<StepDef>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StepDef {
+    /// Arguments for `ddev`. May use `{name}`, `{user}` and `{password}`.
+    pub args: Vec<String>,
+    /// Path inside the site folder that exists once this step is done.
+    #[serde(default)]
+    pub done_when: Option<String>,
+}
+
+/// `ddev` commands a starter step may run. Anything else is refused.
+pub const STARTER_COMMANDS: &[&str] = &[
+    "config",
+    "start",
+    "restart",
+    "composer",
+    "exec",
+    "npm",
+    "yarn",
+    "php",
+    "wp",
+    "drush",
+    "artisan",
+    "craft",
+    "magento",
+    "typo3",
+    "console",
+    "import-db",
+    "import-files",
+    "add-on",
+];
+
+const PLACEHOLDERS: &[&str] = &["{name}", "{user}", "{password}"];
+
+fn check_starter(st: &StarterDef, problems: &mut Vec<String>) {
+    let who = format!("starter \"{}\"", st.id);
+    if !valid_id(&st.id) {
+        problems.push(format!(
+            "{who}: id must be lower case letters, digits or dashes."
+        ));
+    }
+    if st.label.trim().is_empty() || st.label.chars().count() > 40 {
+        problems.push(format!("{who}: label must be 1 to 40 characters."));
+    }
+    if st.steps.is_empty() {
+        problems.push(format!("{who}: needs at least one step."));
+    }
+    for step in &st.steps {
+        match step.args.first() {
+            None => problems.push(format!("{who}: a step has no command.")),
+            Some(cmd) if !STARTER_COMMANDS.contains(&cmd.as_str()) => {
+                problems.push(format!("{who}: \"ddev {cmd}\" isn't allowed in a starter."))
+            }
+            _ => {}
+        }
+        for arg in &step.args {
+            let mut rest = arg.as_str();
+            while let Some(start) = rest.find('{') {
+                let tail = &rest[start..];
+                match tail.find('}') {
+                    Some(end) if PLACEHOLDERS.contains(&&tail[..=end]) => rest = &tail[end + 1..],
+                    _ => {
+                        problems.push(format!("{who}: \"{arg}\" uses an unknown {{placeholder}}."));
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(marker) = &step.done_when {
+            if !safe_relative(marker) {
+                problems.push(format!(
+                    "{who}: doneWhen \"{marker}\" must be a path inside the site folder."
+                ));
+            }
+        }
+    }
+}
+
+/// A relative path that stays inside the folder it's joined to.
+pub fn safe_relative(p: &str) -> bool {
+    let path = Path::new(p);
+    !p.is_empty()
+        && !path.is_absolute()
+        && !p.starts_with('/')
+        && !p.starts_with('\\')
+        && !p.contains(':')
+        && path
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -140,6 +313,19 @@ pub fn check(text: &str, folder: &str) -> (Option<Manifest>, Vec<String>) {
             problems.push("homepage must start with https://.".into());
         }
     }
+    if !manifest.starters.is_empty() && !manifest.permissions.iter().any(|p| p == "run-ddev") {
+        problems.push("Packs with starters must ask for the \"run-ddev\" permission.".into());
+    }
+    for st in &manifest.starters {
+        check_starter(st, &mut problems);
+    }
+    for (kind, path) in &manifest.admin_links {
+        if kind.is_empty() || !path.starts_with('/') || path.contains("://") {
+            problems.push(format!(
+                "adminLinks \"{kind}\" must be a path starting with /."
+            ));
+        }
+    }
     (Some(manifest), problems)
 }
 
@@ -211,10 +397,47 @@ mod tests {
     }
 
     #[test]
-    fn is_enabled_checks_built_ins() {
-        assert!(!is_enabled("wordpress", &[]));
-        assert!(is_enabled("wordpress", &["wordpress".into()]));
-        assert!(!is_enabled("missing", &["missing".into()]));
+    fn starters_come_from_packs_only() {
+        let all = starters(None, &[]);
+        assert!(all.len() >= 2);
+        assert!(all.iter().all(|s| !s.available), "packs are off by default");
+        assert!(find_starter(None, &[], "wordpress/wordpress").is_none());
+        let on = vec!["wordpress".to_string()];
+        let st = find_starter(None, &on, "wordpress/wordpress").unwrap();
+        assert!(st.login);
+        assert!(
+            find_starter(None, &on, "laravel/laravel").is_none(),
+            "other pack still off"
+        );
+        assert!(admin_links(None, &[]).is_empty());
+        assert_eq!(
+            admin_links(None, &on).get("wordpress").map(String::as_str),
+            Some("/wp-admin/")
+        );
+    }
+
+    #[test]
+    fn starter_rules() {
+        let bad = r#"{"schemaVersion":1,"id":"demo","name":"D","version":"1.0.0","permissions":["run-ddev"],
+            "starters":[{"id":"x","label":"X","steps":[{"args":["delete","-Oy"]},{"args":["exec","echo {secret}"]},{"args":["start"],"doneWhen":"../etc"}]}],
+            "adminLinks":{"php":"https://evil"}}"#;
+        let (_, p) = check(bad, "demo");
+        assert!(p.iter().any(|s| s.contains("isn't allowed")), "{p:?}");
+        assert!(p.iter().any(|s| s.contains("placeholder")), "{p:?}");
+        assert!(p.iter().any(|s| s.contains("doneWhen")), "{p:?}");
+        assert!(p.iter().any(|s| s.contains("adminLinks")), "{p:?}");
+        let no_perm = r#"{"schemaVersion":1,"id":"demo","name":"D","version":"1.0.0","starters":[{"id":"x","label":"X","steps":[{"args":["start"]}]}]}"#;
+        assert!(check(no_perm, "demo")
+            .1
+            .iter()
+            .any(|s| s.contains("run-ddev")));
+        assert!(safe_relative("wp-includes") && safe_relative(".ddev/config.yaml"));
+        assert!(
+            !safe_relative("/etc")
+                && !safe_relative("../x")
+                && !safe_relative("C:\\x")
+                && !safe_relative("")
+        );
     }
 
     #[test]
