@@ -85,6 +85,29 @@ pub fn same_dir(reported: &str, expected: &Path) -> bool {
     norm(&reported) == norm(expected)
 }
 
+/// Project names in a DDEV `project_list.yaml`: the top-level keys.
+pub fn parse_project_list(yaml: &str) -> Vec<String> {
+    yaml.lines()
+        .filter(|l| !l.starts_with([' ', '\t', '#', '-']) && l.trim_end().ends_with(':'))
+        .map(|l| {
+            l.trim_end()
+                .trim_end_matches(':')
+                .trim_matches(['"', '\''])
+                .to_string()
+        })
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+/// Sites that belong to the sandbox, or `None` when the sandbox is off.
+/// DDEV also lists every *running* project it finds in Docker, including
+/// the developer's own, so the sandbox must filter by this list.
+pub fn sandbox_projects() -> Option<Vec<String>> {
+    let dir = sandbox_ddev_dir()?;
+    let yaml = std::fs::read_to_string(dir.join("project_list.yaml")).unwrap_or_default();
+    Some(parse_project_list(&yaml))
+}
+
 /// The last `n` lines of a text file, for diagnostics.
 pub fn tail(path: &Path, n: usize) -> String {
     let text = std::fs::read_to_string(path).unwrap_or_default();
@@ -113,6 +136,14 @@ mod tests {
         assert!(same_dir("~/x/ddev", &expected));
         assert!(same_dir(&format!("{home}/x/ddev/"), &expected));
         assert!(!same_dir("~/.ddev", &expected));
+    }
+
+    #[test]
+    fn project_list_keys() {
+        let yaml = "fmt-a:\n    approot: /home/x/a\nshop:\n    approot: /home/x/shop\n# note:\n";
+        assert_eq!(parse_project_list(yaml), vec!["fmt-a", "shop"]);
+        assert!(parse_project_list("").is_empty());
+        assert!(parse_project_list("{}\n").is_empty());
     }
 
     #[test]

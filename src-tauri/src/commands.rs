@@ -156,7 +156,13 @@ pub async fn engine_recommendation(usage: Option<Usage>) -> Recommendation {
 #[tauri::command]
 pub async fn list_projects(state: State<'_, SettingsState>) -> AppResult<Vec<Project>> {
     let bin = ddev_binary(&state)?;
-    ddev::list(&bin).await
+    let mut projects = ddev::list(&bin).await?;
+    // In the sandbox, DDEV still reports the developer's own *running*
+    // sites (it finds them in Docker). Show only the sandbox's own.
+    if let Some(own) = crate::devmode::sandbox_projects() {
+        projects.retain(|p| own.contains(&p.name));
+    }
+    Ok(projects)
 }
 
 /// Async so the child process is spawned inside the async runtime.

@@ -65,8 +65,17 @@ if (-not (Test-Path $Sandbox)) {
   $norm = { param($p) if ($p) { $p.Replace('/', '\').TrimEnd('\').ToLower() } }
   # Safety: only continue if DDEV really uses the sandbox, never your ~\.ddev.
   if ((& $norm $reported) -eq (& $norm $expected)) {
+    # Read the sandbox's own project list. Never use `ddev list` here: it
+    # also shows every running site on the computer, including yours.
     $sites = @()
-    try { $sites = @((& $Ddev list -j 2>$null | Where-Object { $_ -match '"raw"' } | Select-Object -Last 1 | ConvertFrom-Json).raw) } catch {}
+    $pl = Join-Path $expected "project_list.yaml"
+    if (Test-Path $pl) {
+      $current = $null
+      foreach ($line in Get-Content $pl) {
+        if ($line -match '^([^\s#-][^:]*):\s*$') { $current = [pscustomobject]@{ name = $Matches[1]; approot = $null }; $sites += $current }
+        elseif ($current -and $line -match '^\s+approot:\s*(.+)$') { $current.approot = $Matches[1].Trim() }
+      }
+    }
     if (-not $sites) { Say "  no sandbox sites" }
     foreach ($s in $sites) {
       Say "  ddev delete $($s.name)"

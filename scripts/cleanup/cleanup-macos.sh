@@ -58,9 +58,11 @@ else
   REPORTED="$(DDEV_XDG_CONFIG_HOME="$SANDBOX" "$DDEV" version -j 2>/dev/null | grep -o '"global-ddev-dir":"[^"]*"' | cut -d'"' -f4)"
   case "$REPORTED" in
     "$SANDBOX/ddev"|"$SANDBOX/ddev/"|"~${SANDBOX#"$HOME"}/ddev")
-      LIST="$(DDEV_XDG_CONFIG_HOME="$SANDBOX" "$DDEV" list -j 2>/dev/null)"
-      NAMES="$(printf '%s' "$LIST" | grep -o '"name":"[^"]*"' | cut -d'"' -f4)"
-      ROOTS="$(printf '%s' "$LIST" | grep -o '"approot":"[^"]*"' | cut -d'"' -f4)"
+      # Read the sandbox's own project list. Never use `ddev list` here: it
+      # also shows every running site on the computer, including yours.
+      PL="$SANDBOX/ddev/project_list.yaml"
+      NAMES="$( [ -f "$PL" ] && grep -E '^[^[:space:]#-][^:]*:[[:space:]]*$' "$PL" | sed 's/:[[:space:]]*$//' )"
+      ROOTS="$( [ -f "$PL" ] && grep -E '^[[:space:]]+approot:' "$PL" | sed 's/^[[:space:]]*approot:[[:space:]]*//' )"
       if [ -z "$NAMES" ]; then say "  no sandbox sites"; fi
       for n in $NAMES; do
         say "  ddev delete $n"

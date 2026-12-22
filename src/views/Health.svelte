@@ -142,7 +142,6 @@
           {/each}
         </ul>
       {/if}
-      <p class="hint muted">Portside doesn't install engines yet. One-click setup arrives in Stage 1.</p>
     {:else}<p class="muted">Checking…</p>{/if}
   </section>
 
