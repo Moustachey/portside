@@ -41,8 +41,10 @@ pub fn set_active(on: bool) {
 }
 
 /// Is this the DDEV inside Portside's WSL system?
+/// Only on Windows with the built-in engine on: `/usr/local/bin/ddev` is
+/// also where Homebrew puts DDEV on Intel Macs and where Linux installs it.
 pub fn is_wsl_ddev(program: &Path) -> bool {
-    program == Path::new(DDEV)
+    active() && program == Path::new(DDEV)
 }
 
 /// Windows path to a folder inside the distro, e.g. `/home/portside`.
@@ -406,6 +408,12 @@ mod tests {
             unc("/mnt/data"),
             "not a drive letter"
         );
+    }
+
+    #[test]
+    fn homebrew_ddev_is_not_wsl() {
+        // The built-in engine is never active in tests (or off Windows).
+        assert!(!is_wsl_ddev(Path::new("/usr/local/bin/ddev")));
     }
 
     #[test]
