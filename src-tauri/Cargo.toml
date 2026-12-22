@@ -42,3 +42,16 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# Faster development builds: only line numbers for our own code (enough for
+# backtraces) and no debug info for dependencies. Cuts build time and the
+# size of target/ by more than half.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Tests share most of the dev build's dependencies.
+[profile.test]
+debug = "line-tables-only"

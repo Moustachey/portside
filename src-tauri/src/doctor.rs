@@ -34,6 +34,9 @@ pub enum FixId {
     /// Linux: install Docker Engine with the system package manager
     /// (Debian, Ubuntu, Linux Mint and relatives; asks for a password).
     InstallDockerEngine,
+    /// Windows: set up Portside's built-in engine (Docker Engine in its own
+    /// WSL system). No extra app, no licence.
+    InstallBuiltInEngine,
     /// UI only: run the failed action again.
     Retry,
     /// UI only: open the Health page.
@@ -111,10 +114,32 @@ pub async fn run(ddev_override: Option<&str>) -> Vec<Check> {
     checks.push(disk.unwrap_or_else(|_| skipped("disk", "Disk space")));
     checks.push(dns.unwrap_or_else(|_| skipped("dns", "Site addresses")));
     checks.push(https);
+    wait_for_system(&mut checks);
     for c in &checks {
         log::debug!("health {}: {:?} {}", c.id, c.level, c.detail);
     }
     checks
+}
+
+/// The built-in engine needs WSL: until Windows settings are fixed, say so
+/// instead of offering a button that can't work yet.
+fn wait_for_system(checks: &mut [Check]) {
+    let blocked = checks
+        .iter()
+        .any(|c| c.id.starts_with("system") && c.level == Level::Problem);
+    if !blocked {
+        return;
+    }
+    for c in checks.iter_mut() {
+        if c.fix == Some(FixId::InstallBuiltInEngine) {
+            c.fix = None;
+            c.fix_label = None;
+            c.detail = format!(
+                "{} Fix the Windows settings above first, then Portside can set up Docker for you.",
+                c.detail
+            );
+        }
+    }
 }
 
 fn skipped(id: &'static str, title: &'static str) -> Check {
@@ -215,10 +240,16 @@ fn check_engine(status: &EngineStatus) -> Check {
         .clone()
         .unwrap_or_else(|| "Docker isn't running.".into());
     let check = Check::new("engine", title, Level::Problem, detail);
+    if crate::wsl::active() {
+        return check.with_fix(FixId::StartEngine, "Start the built-in engine");
+    }
     match engine_app(status) {
         Some(app) => check.with_fix(FixId::StartEngine, format!("Start {}", app.name())),
         None if cfg!(target_os = "linux") && paths::find_executable("apt-get").is_some() => {
             check.with_fix(FixId::InstallDockerEngine, "Install Docker Engine")
+        }
+        None if crate::recommend::built_in_available(std::env::consts::OS) => {
+            check.with_fix(FixId::InstallBuiltInEngine, "Set up the built-in engine")
         }
         None => check,
     }
@@ -676,10 +707,29 @@ async fn apply_inner(
             let version = crate::installer::install_ddev(app, &dir).await?;
             Ok(format!("DDEV {version} is installed and ready."))
         }
+        FixId::InstallBuiltInEngine => {
+            let msg = crate::wsl::install(app).await?;
+            use tauri::Manager;
+            let state = app.state::<crate::settings::SettingsState>();
+            let updated = {
+                let mut s = state
+                    .0
+                    .lock()
+                    .map_err(|_| AppError::Fix("Settings are busy.".into()))?;
+                s.builtin_engine = true;
+                s.clone()
+            };
+            crate::settings::save(app, &updated)?;
+            Ok(msg)
+        }
+        FixId::StartEngine if crate::wsl::active() => {
+            crate::wsl::start_keepalive();
+            Ok("Starting Portside's built-in engine…".into())
+        }
         FixId::StartEngine => start_engine().await,
         FixId::UseOtherPorts => {
             let bin = paths::resolve_ddev(ddev_override).ok_or(AppError::DdevNotFound)?;
-            let out = process::capture(
+            let out = process::capture_ddev(
                 &bin,
                 &[
                     "config",
@@ -948,10 +998,39 @@ mod tests {
         assert_eq!(c.level, Level::Problem);
         assert_eq!(c.fix, Some(FixId::StartEngine));
         assert_eq!(c.fix_label.as_deref(), Some("Start OrbStack"));
-        // With nothing installed, only apt-based Linux gets an install button.
-        let expected = (cfg!(target_os = "linux") && paths::find_executable("apt-get").is_some())
-            .then_some(FixId::InstallDockerEngine);
+        // With nothing installed: apt-based Linux installs Docker Engine,
+        // Windows sets up the built-in engine, macOS has no button yet.
+        let expected = if cfg!(target_os = "linux") && paths::find_executable("apt-get").is_some() {
+            Some(FixId::InstallDockerEngine)
+        } else if crate::recommend::built_in_available(std::env::consts::OS) {
+            Some(FixId::InstallBuiltInEngine)
+        } else {
+            None
+        };
         assert_eq!(check_engine(&status(None, &[])).fix, expected);
+    }
+
+    #[test]
+    fn built_in_engine_waits_for_windows_settings() {
+        let engine = || {
+            Check::new("engine", "Docker", Level::Problem, "Not installed.")
+                .with_fix(FixId::InstallBuiltInEngine, "Set up the built-in engine")
+        };
+        let mut checks = vec![
+            Check::new(
+                "system-wsl",
+                "Windows settings",
+                Level::Problem,
+                "WSL is off.",
+            ),
+            engine(),
+        ];
+        wait_for_system(&mut checks);
+        assert_eq!(checks[1].fix, None);
+        assert!(checks[1].detail.contains("Windows settings above first"));
+        let mut checks = vec![engine()];
+        wait_for_system(&mut checks);
+        assert_eq!(checks[0].fix, Some(FixId::InstallBuiltInEngine));
     }
 
     #[test]

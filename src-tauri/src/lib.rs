@@ -17,6 +17,7 @@ mod shell;
 mod sites;
 mod system;
 mod translate;
+mod wsl;
 
 use std::sync::Mutex;
 use tauri::Manager;
@@ -91,6 +92,17 @@ pub fn run() {
                     let home = dir.join("ddev-sandbox");
                     log::info!("DDEV sandbox on: {}", home.display());
                     devmode::enable_sandbox(home);
+                }
+            }
+            if settings.builtin_engine {
+                wsl::set_active(true);
+                if wsl::active() {
+                    log::info!(
+                        "Built-in engine on: DDEV runs in WSL distro {}",
+                        wsl::DISTRO
+                    );
+                    // tokio processes need the async runtime.
+                    tauri::async_runtime::spawn(async { wsl::start_keepalive() });
                 }
             }
             app.manage(SettingsState(Mutex::new(settings.clone())));

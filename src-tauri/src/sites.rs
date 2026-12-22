@@ -218,6 +218,11 @@ pub fn prepare_folder(parent: &Path, name: &str) -> AppResult<PathBuf> {
 
 /// Where new sites go unless the person picks somewhere else.
 pub fn default_sites_folder() -> PathBuf {
+    // Built-in engine: sites inside Portside's Linux system run much faster
+    // than sites in a Windows folder (no cross-system file sharing).
+    if crate::wsl::active() {
+        return crate::wsl::unc("/home/portside/Sites");
+    }
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -337,7 +342,12 @@ pub fn scan(root: &Path) -> Vec<FoundSite> {
                 approot: dir.display().to_string(),
                 known: false,
             });
-            continue;
+            // A site inside a site is rare, so stop here. The chosen folder
+            // itself is the exception: it can be a parent folder that also
+            // has DDEV settings of its own, with the real sites below it.
+            if depth > 0 {
+                continue;
+            }
         }
         if depth >= SCAN_DEPTH {
             continue;
@@ -687,6 +697,11 @@ mod tests {
             vec!["blog", "site"],
             "nested, too deep and dependency folders skipped"
         );
+        // The chosen folder has DDEV settings too: still look below it.
+        std::fs::create_dir_all(root.join(".ddev")).unwrap();
+        std::fs::write(root.join(".ddev/config.yaml"), "name: Sites\n").unwrap();
+        let names: Vec<String> = scan(&root).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, vec!["Sites", "blog", "site"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

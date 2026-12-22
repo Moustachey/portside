@@ -161,7 +161,7 @@
     {#if projects.length}
       <div class="grid">
         {#each shown as project (project.name)}
-          <SiteCard {project} {onError} {adminLinks} />
+          <SiteCard {project} {onError} {adminLinks} {onRefresh} />
         {/each}
       </div>
     {/if}
@@ -177,7 +177,7 @@
   {:else}
     <div class="grid">
       {#each shown as project (project.name)}
-        <SiteCard {project} {onError} {adminLinks} />
+        <SiteCard {project} {onError} {adminLinks} {onRefresh} />
       {/each}
     </div>
   {/if}

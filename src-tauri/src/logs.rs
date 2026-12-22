@@ -73,7 +73,7 @@ struct LogEnded {
 impl LogStreams {
     pub fn start(&self, app: &AppHandle, ddev: &Path, args: Vec<String>) -> AppResult<u64> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let mut child = process::command(ddev)
+        let mut child = process::ddev_command(ddev, None)
             .args(&args)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())

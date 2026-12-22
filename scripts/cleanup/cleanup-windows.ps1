@@ -2,9 +2,10 @@
 #
 # Removes Portside and everything it created: the app, its settings, logs,
 # caches, the tools it downloaded, and the test sites it made in its DDEV
-# sandbox. It does NOT touch your own DDEV setup (~\.ddev and your own
-# projects), Docker, WSL, Docker images or HTTPS certificates unless you
-# ask (see -RemoveHttpsCa).
+# sandbox, and its built-in engine (the WSL system named "Portside"). It does
+# NOT touch your own DDEV setup (~\.ddev and your own projects), Docker apps,
+# your other WSL systems, Docker images or HTTPS certificates unless you ask
+# (see -RemoveHttpsCa).
 #
 # Usage (in PowerShell):
 #   powershell -ExecutionPolicy Bypass -File cleanup-windows.ps1
@@ -101,7 +102,21 @@ if ($RemoveHttpsCa) {
   }
 }
 
-Say "3. Uninstalling the app"
+Say "3. Removing Portside's built-in engine (its own WSL system, if set up)"
+# Only the distro named exactly "Portside". Your other WSL systems are untouched.
+$wslExe = "$env:SystemRoot\System32\wsl.exe"
+$distros = @()
+if (Test-Path $wslExe) {
+  $distros = @((& $wslExe --list --quiet 2>$null | Out-String) -replace "`0", "" -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+if ($distros -contains "Portside") {
+  Say "  wsl --unregister Portside (deletes its sites and databases inside it)"
+  if (-not $DryRun) { & $wslExe --unregister Portside | Out-Null }
+} else {
+  Say "  not set up, skipping"
+}
+
+Say "4. Uninstalling the app"
 $keys = @(
   "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
   "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
@@ -123,7 +138,7 @@ foreach ($a in $apps) {
   }
 }
 
-Say "4. Removing settings, data, logs and caches"
+Say "5. Removing settings, data, logs and caches"
 Remove-Path $Roaming
 Remove-Path $Local
 

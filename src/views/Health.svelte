@@ -133,6 +133,18 @@
     {#if rec}
       <p class="pick"><strong>{rec.label}</strong> <span class="tag">Recommended</span></p>
       <p>{rec.reason}</p>
+      {#if rec.choice === "built-in"}
+        <p>
+          <button
+            class="btn btn-primary"
+            onclick={() => fixer.installEngine()}
+            disabled={fixer.engineInstalling !== null || checks.some((c) => c.id.startsWith("system-") && c.level !== "ok")}
+          >
+            {fixer.engineInstalling ?? "Set up the built-in engine"}
+          </button>
+        </p>
+        <p class="muted small">Takes a few minutes. Downloads about 70 MB. Sites keep running while Portside is open.</p>
+      {/if}
       {#each rec.warnings as warning (warning)}<p class="warn" role="note">{warning}</p>{/each}
       {#if rec.alternatives.length}
         <h3 class="muted">Other options</h3>

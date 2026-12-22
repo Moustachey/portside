@@ -46,7 +46,12 @@ pub fn sandbox_home() -> Option<&'static Path> {
 
 /// The folder DDEV should report as its global folder in the sandbox.
 pub fn sandbox_ddev_dir() -> Option<PathBuf> {
-    sandbox_home().map(|h| h.join("ddev"))
+    let home = sandbox_home()?;
+    if crate::wsl::active() {
+        // Built-in engine: DDEV's sandbox lives inside Portside's WSL system.
+        return Some(crate::wsl::unc(crate::wsl::SANDBOX).join("ddev"));
+    }
+    Some(home.join("ddev"))
 }
 
 /// Parse "v1.25.6" (or "1.25.6-alpha") into numbers.
@@ -86,6 +91,9 @@ pub fn ddev_dir_path(reported: &str) -> PathBuf {
             .map(PathBuf::from)
             .unwrap_or_default();
         return home.join(rest.trim_start_matches(['/', '\\']));
+    }
+    if crate::wsl::active() && reported.starts_with('/') && !reported.starts_with("//") {
+        return crate::wsl::to_windows(reported);
     }
     let b = reported.as_bytes();
     if cfg!(windows) && b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {

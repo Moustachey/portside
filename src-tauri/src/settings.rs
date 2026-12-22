@@ -54,6 +54,9 @@ pub struct Settings {
     pub sites_folder: Option<String>,
     /// Ids of Packs the person has switched on. Empty by default.
     pub enabled_packs: Vec<String>,
+    /// Windows: use Portside's built-in engine (Docker Engine in its own
+    /// WSL system) instead of a Docker app.
+    pub builtin_engine: bool,
 }
 
 impl Default for Settings {
@@ -70,6 +73,7 @@ impl Default for Settings {
             onboarded: false,
             sites_folder: None,
             enabled_packs: Vec::new(),
+            builtin_engine: false,
         }
     }
 }

@@ -69,16 +69,23 @@ fn first_line(s: &str) -> String {
 }
 
 pub async fn list(ddev: &Path) -> AppResult<Vec<Project>> {
-    let out = process::capture(ddev, &["list", "-j"]).await?;
+    let out = process::capture_ddev(ddev, &["list", "-j"]).await?;
     if !out.success && out.stdout.trim().is_empty() {
         return Err(AppError::UnexpectedOutput(first_line(&out.stderr)));
     }
-    parse_list_output(&out.stdout)
+    let mut projects = parse_list_output(&out.stdout)?;
+    if crate::wsl::is_wsl_ddev(ddev) {
+        // Paths inside Portside's WSL system, as Windows sees them.
+        for p in &mut projects {
+            p.approot = crate::wsl::to_windows(&p.approot).display().to_string();
+        }
+    }
+    Ok(projects)
 }
 
 /// `ddev version -j` returns a map of component versions.
 pub async fn version(ddev: &Path) -> AppResult<serde_json::Value> {
-    let out = process::capture(ddev, &["version", "-j"]).await?;
+    let out = process::capture_ddev(ddev, &["version", "-j"]).await?;
     for line in out
         .stdout
         .lines()
@@ -346,14 +353,11 @@ async fn run_step(
     log: &Arc<Mutex<VecDeque<String>>>,
     cancel: &tokio::sync::Notify,
 ) -> (bool, Option<i32>, bool) {
-    let mut cmd = process::command(ddev);
+    let mut cmd = process::ddev_command(ddev, step.cwd.as_deref());
     cmd.args(&step.args)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .stdin(std::process::Stdio::null());
-    if let Some(dir) = &step.cwd {
-        cmd.current_dir(dir);
-    }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {

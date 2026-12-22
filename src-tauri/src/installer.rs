@@ -70,7 +70,7 @@ pub fn valid_tag(tag: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
 }
 
-fn client() -> AppResult<reqwest::Client> {
+pub fn client() -> AppResult<reqwest::Client> {
     // Same TLS setup as the updater plugin: rustls with ring, installed
     // once if nothing else has set a provider yet.
     if rustls::crypto::CryptoProvider::get_default().is_none() {
@@ -121,8 +121,45 @@ async fn latest_version(http: &reqwest::Client) -> String {
         .unwrap_or_else(|| FALLBACK_VERSION.to_string())
 }
 
-/// Download, verify and unpack DDEV into `dest`. Returns the version.
+/// Fetch a small text file (checksums, release lists).
+pub async fn get_text(http: &reqwest::Client, url: &str) -> AppResult<String> {
+    http.get(url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(net)?
+        .text()
+        .await
+        .map_err(net)
+}
+
+/// Download a file and check it against its published SHA-256.
+pub async fn get_verified(http: &reqwest::Client, url: &str, sha256: &str) -> AppResult<Vec<u8>> {
+    let data = http
+        .get(url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(net)?
+        .bytes()
+        .await
+        .map_err(net)?;
+    if !sha256_hex(&data).eq_ignore_ascii_case(sha256.trim()) {
+        return Err(AppError::Fix(
+            "A download didn't match its checksum, so Portside didn't use it. Try again.".into(),
+        ));
+    }
+    Ok(data.to_vec())
+}
+
+/// Download, verify and unpack DDEV for this computer into `dest`.
 pub async fn install_ddev(app: &AppHandle, dest: &Path) -> AppResult<String> {
+    install_ddev_for(app, dest, std::env::consts::OS).await
+}
+
+/// Download, verify and unpack DDEV for `os` (e.g. "linux" for the
+/// built-in engine on Windows) into `dest`. Returns the version.
+pub async fn install_ddev_for(app: &AppHandle, dest: &Path, os: &str) -> AppResult<String> {
     let emit = |stage: &'static str, received: u64, total: Option<u64>| {
         if received == 0 || stage != "downloading" {
             log::info!("DDEV install: {stage}");
@@ -140,7 +177,7 @@ pub async fn install_ddev(app: &AppHandle, dest: &Path) -> AppResult<String> {
     let http = client()?;
     let version = latest_version(&http).await;
     log::info!("DDEV install: version {version} into {}", dest.display());
-    let asset = asset_name(std::env::consts::OS, std::env::consts::ARCH, &version)
+    let asset = asset_name(os, std::env::consts::ARCH, &version)
         .ok_or_else(|| AppError::Fix("DDEV isn't available for this kind of computer.".into()))?;
 
     let sums = http

@@ -76,8 +76,11 @@ pub struct Inputs {
 }
 
 const LOW_RAM_GB: u64 = 8;
-/// Flip when Portside's own engine ships.
-pub const BUILT_IN_AVAILABLE: bool = false;
+/// Where Portside's own engine is ready: Windows (Docker Engine in WSL).
+/// macOS (Lima) follows.
+pub fn built_in_available(os: &str) -> bool {
+    os == "windows"
+}
 /// Detected names that are not Docker providers on their own.
 const NOT_PROVIDERS: &[&str] = &["WSL"];
 
@@ -105,7 +108,7 @@ fn url(choice: Choice) -> Option<&'static str> {
 fn note(choice: Choice) -> &'static str {
     match choice {
         Choice::UseExisting => "Keeps your current setup. Nothing new is installed.",
-        Choice::BuiltIn => "Open source and free for any use. Managed by Portside.",
+        Choice::BuiltIn => "Docker Engine in a small Linux system that Portside sets up and runs. No extra app, free for any use.",
         Choice::OrbStack => "Fastest on macOS. Free for personal use, paid for business use.",
         Choice::DockerDesktop => {
             "Free for personal use and small businesses (under 250 staff and US$10M revenue)."
@@ -189,9 +192,9 @@ pub fn recommend(input: &Inputs) -> Recommendation {
                 Choice::OrbStack,
                 "OrbStack is the fastest engine on macOS and free for personal use.".to_string(),
             ),
-            ("macos", _) | ("windows", _) if BUILT_IN_AVAILABLE => (
+            (os, _) if built_in_available(os) => (
                 Choice::BuiltIn,
-                "The built-in engine is free for any use, with no licence to buy.".to_string(),
+                "The built-in engine is the lightest option: no extra app, free for any use, and Portside sets it up for you.".to_string(),
             ),
             ("macos", _) => (
                 Choice::RancherDesktop,
@@ -219,7 +222,7 @@ pub fn recommend(input: &Inputs) -> Recommendation {
         .iter()
         .copied()
         .filter(|c| *c != choice && !installed.contains(c))
-        .filter(|c| *c != Choice::BuiltIn || BUILT_IN_AVAILABLE)
+        .filter(|c| *c != Choice::BuiltIn || built_in_available(&input.os))
         .map(|c| EngineOption {
             choice: c,
             label: label(c).to_string(),
@@ -317,7 +320,7 @@ mod tests {
     fn wsl_alone_is_not_a_provider() {
         let mut i = input("windows");
         i.providers = vec!["WSL".into()];
-        assert_eq!(recommend(&i).choice, Choice::RancherDesktop);
+        assert_eq!(recommend(&i).choice, Choice::BuiltIn);
     }
 
     #[test]
@@ -332,30 +335,38 @@ mod tests {
     }
 
     #[test]
-    fn windows_depends_on_usage() {
+    fn windows_recommends_built_in_with_apps_as_options() {
         let mut i = input("windows");
         i.usage = Usage::Personal;
-        assert_eq!(recommend(&i).choice, Choice::DockerDesktop);
+        let r = recommend(&i);
+        assert_eq!(r.choice, Choice::BuiltIn);
+        let alts: Vec<Choice> = r.alternatives.iter().map(|a| a.choice).collect();
+        assert_eq!(alts, vec![Choice::DockerDesktop, Choice::RancherDesktop]);
         i.usage = Usage::Work;
-        assert_eq!(recommend(&i).choice, Choice::RancherDesktop);
+        assert_eq!(recommend(&i).choice, Choice::BuiltIn);
     }
 
     #[test]
-    fn built_in_hidden_until_available_and_every_install_has_a_link() {
+    fn built_in_only_where_ready_and_every_app_has_a_link() {
         for os in ["macos", "windows", "linux"] {
             for usage in [Usage::Personal, Usage::Work, Usage::Unknown] {
                 let mut i = input(os);
                 i.usage = usage;
                 let r = recommend(&i);
-                assert_ne!(r.choice, Choice::BuiltIn);
-                assert!(
-                    r.url.is_some(),
-                    "{os}: recommendation needs a download link"
-                );
+                if os == "windows" {
+                    assert_eq!(r.choice, Choice::BuiltIn, "lightest option on Windows");
+                } else {
+                    assert_ne!(r.choice, Choice::BuiltIn);
+                    assert!(
+                        r.url.is_some(),
+                        "{os}: recommendation needs a download link"
+                    );
+                }
                 assert!(r
                     .alternatives
                     .iter()
-                    .all(|a| a.choice != Choice::BuiltIn && a.url.is_some()));
+                    .all(|a| a.choice == Choice::BuiltIn || a.url.is_some()));
+                assert!(r.alternatives.iter().all(|a| a.choice != Choice::BuiltIn));
             }
         }
     }

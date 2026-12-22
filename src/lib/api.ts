@@ -118,6 +118,7 @@ export type FixId =
   | "join-docker-group"
   | "enable-docker-service"
   | "install-docker-engine"
+  | "install-built-in-engine"
   | "retry"
   | "open-health";
 export type Level = "ok" | "warning" | "problem" | "skipped";

@@ -26,8 +26,25 @@ pub struct EngineStatus {
     pub problem: Option<String>,
 }
 
+/// Name shown for Portside's own engine.
+pub const BUILT_IN: &str = "Portside built-in engine";
+
 pub async fn status() -> EngineStatus {
     let providers_installed = installed_providers();
+    if crate::wsl::active() {
+        crate::wsl::start_keepalive();
+        let version = crate::wsl::docker_version().await;
+        return EngineStatus {
+            docker_cli: Some(format!("{} (inside {})", "docker", crate::wsl::DISTRO)),
+            running: version.is_some(),
+            server_version: version.clone(),
+            context: Some("portside".into()),
+            providers_installed: vec![BUILT_IN.into()],
+            problem: version
+                .is_none()
+                .then(|| "Portside's built-in engine is starting. Give it a moment.".into()),
+        };
+    }
     let Some(docker) = paths::find_executable("docker") else {
         return EngineStatus {
             docker_cli: None,

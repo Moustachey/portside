@@ -26,6 +26,48 @@ pub fn command(program: &Path) -> Command {
     cmd
 }
 
+/// A DDEV command, run in `cwd`. With the built-in engine on Windows, DDEV
+/// runs inside Portside's WSL system and paths are translated for it.
+pub fn ddev_command(ddev: &Path, cwd: Option<&Path>) -> Command {
+    if crate::wsl::is_wsl_ddev(ddev) {
+        let mut cmd = command(Path::new(r"C:\Windows\System32\wsl.exe"));
+        cmd.args(["-d", crate::wsl::DISTRO, "-u", crate::wsl::USER]);
+        if let Some(dir) = cwd.and_then(crate::wsl::to_linux) {
+            cmd.args(["--cd", &dir]);
+        }
+        cmd.args([
+            "--exec",
+            "/usr/bin/env",
+            "DDEV_NONINTERACTIVE=true",
+            "NO_COLOR=1",
+        ]);
+        if crate::devmode::sandbox_home().is_some() {
+            cmd.arg(format!(
+                "{}={}",
+                crate::devmode::ENV_DDEV_HOME,
+                crate::wsl::SANDBOX
+            ));
+        }
+        cmd.arg(crate::wsl::DDEV);
+        return cmd;
+    }
+    let mut cmd = command(ddev);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    cmd
+}
+
+/// Run a DDEV command to completion and capture its output.
+pub async fn capture_ddev(ddev: &Path, args: &[&str]) -> std::io::Result<Captured> {
+    let out = ddev_command(ddev, None).args(args).output().await?;
+    Ok(Captured {
+        success: out.status.success(),
+        stdout: decode(&out.stdout),
+        stderr: decode(&out.stderr),
+    })
+}
+
 /// Output of a short-lived command.
 pub struct Captured {
     pub success: bool,

@@ -14,12 +14,14 @@
     "join-docker-group": "Allow my account",
     "enable-docker-service": "Start Docker automatically",
     "install-docker-engine": "Install Docker Engine",
+    "install-built-in-engine": "Set up the built-in engine",
     retry: "Try again",
     "open-health": "Open Health",
   };
 
   const starting = (fix: FixId) =>
-    (fix === "start-engine" && fixer.engineStarting) || (fix === "install-ddev" && fixer.installing !== null);
+    (fix === "start-engine" && fixer.engineStarting) || (fix === "install-ddev" && fixer.installing !== null) ||
+    (fix === "install-built-in-engine" && fixer.engineInstalling !== null);
   let expanded = $state<number | null>(null);
   const visible = $derived(jobs.jobs.slice(0, 5));
 </script>

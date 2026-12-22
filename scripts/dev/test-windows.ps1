@@ -10,9 +10,10 @@
 # creates (scripts\cleanup\cleanup-windows.ps1 removes them).
 #
 # Usage: double-click scripts\dev\test-windows.cmd, or run
-#   powershell -ExecutionPolicy Bypass -File scripts\dev\test-windows.ps1 [-SkipBuild]
+#   powershell -ExecutionPolicy Bypass -File scripts\dev\test-windows.ps1 [-SkipBuild] [-AppOnly]
+# -AppOnly skips the checks and only builds and starts the app (fastest).
 
-param([switch]$SkipBuild)
+param([switch]$SkipBuild, [switch]$AppOnly)
 
 $ErrorActionPreference = "Continue"
 $source = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -78,10 +79,17 @@ if ($missing.Count -gt 0) {
   exit 1
 }
 
-# 3. Checks (same as CI)
+# 3. Checks (same as CI). npm ci only when the lock file changed.
 Note ""
 Note "Checks:"
-$ok = Step "npm ci" { npm ci --no-audit --no-fund }
+$lockStamp = Join-Path $results "package-lock.sha256"
+$lockHash = (Get-FileHash (Join-Path $dest "package-lock.json")).Hash
+$fresh = (Test-Path (Join-Path $dest "node_modules")) -and (Test-Path $lockStamp) -and ((Get-Content $lockStamp) -eq $lockHash)
+if ($fresh) { $ok = $true; Note "SKIP  npm ci (packages unchanged)" }
+else { $ok = Step "npm ci" { npm ci --no-audit --no-fund }; if ($ok) { Set-Content $lockStamp $lockHash } }
+if ($AppOnly) { Note "SKIP  checks (-AppOnly)" }
+if ($AppOnly -and $ok) { Step "npm run build" { npm run build } | Out-Null }
+if (-not $AppOnly) {
 if ($ok) {
   Step "npm run check" { npm run check } | Out-Null
   Step "npm test" { npm test } | Out-Null
@@ -92,6 +100,7 @@ Step "cargo fmt --check" { cargo fmt --check } | Out-Null
 Step "cargo clippy" { cargo clippy --all-targets -- -D warnings } | Out-Null
 Step "cargo test" { cargo test } | Out-Null
 Pop-Location
+}
 
 # 4. Debug app build and smoke test (debug builds always use the DDEV sandbox).
 if (-not $SkipBuild) {

@@ -10,10 +10,25 @@
         ? "paused"
         : normalised.startsWith("stopped") || normalised === ""
           ? "stopped"
-          : "error",
+          : normalised.startsWith("starting") || normalised.startsWith("working")
+            ? "paused"
+            : "error",
   );
+  // DDEV's own words, in plain English.
+  const WORDS: Record<string, string> = {
+    unhealthy: "Not responding",
+    starting: "Starting…",
+    working: "Working…",
+    "dir missing": "Folder missing",
+    "does not exist": "Folder missing",
+  };
   const label = $derived(
-    kind === "running" ? "Running" : kind === "paused" ? "Paused" : kind === "stopped" ? "Stopped" : status,
+    kind === "running"
+      ? "Running"
+      : kind === "stopped"
+        ? "Stopped"
+        : (Object.entries(WORDS).find(([k]) => normalised.startsWith(k))?.[1] ??
+          (normalised.startsWith("paused") ? "Paused" : status)),
   );
 </script>
 

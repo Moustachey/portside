@@ -144,6 +144,10 @@ pub fn is_executable(path: &Path) -> bool {
 
 /// Resolve the `ddev` binary: an explicit override from Settings wins.
 pub fn resolve_ddev(override_path: Option<&str>) -> Option<PathBuf> {
+    // Built-in engine (Windows): DDEV lives inside Portside's WSL system.
+    if crate::wsl::active() {
+        return Some(PathBuf::from(crate::wsl::DDEV));
+    }
     if let Some(p) = override_path.filter(|p| !p.trim().is_empty()) {
         let p = PathBuf::from(p.trim());
         return is_executable(&p).then_some(p);

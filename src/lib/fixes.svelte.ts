@@ -11,6 +11,8 @@ class Fixer {
   engineStarting = $state(false);
   /** Progress text while DDEV is being installed, e.g. "Downloading 42%". */
   installing = $state<string | null>(null);
+  /** Progress text while the built-in engine is being set up. */
+  engineInstalling = $state<string | null>(null);
 
   async listen() {
     await listen<{ stage: string; received: number; total: number | null }>("install://progress", (e) => {
@@ -25,6 +27,31 @@ class Fixer {
       };
       if (this.installing !== null) this.installing = words[stage] ?? "Working…";
     });
+    await listen<{ stage: string }>("engine://progress", (e) => {
+      const words: Record<string, string> = {
+        downloading: "Downloading Linux…",
+        importing: "Setting up Linux…",
+        ddev: "Getting DDEV…",
+        docker: "Installing Docker…",
+        starting: "Starting Docker…",
+        done: "Finishing…",
+      };
+      if (this.engineInstalling !== null) this.engineInstalling = words[e.payload.stage] ?? "Working…";
+    });
+  }
+
+  /** Windows: set up Portside's built-in engine. Takes a few minutes. */
+  async installEngine() {
+    if (this.engineInstalling !== null) return;
+    this.engineInstalling = "Starting…";
+    try {
+      this.notify(await api.applyFix("install-built-in-engine"));
+    } catch (e) {
+      this.notify(errorMessage(e));
+    } finally {
+      this.engineInstalling = null;
+      this.afterFix();
+    }
   }
 
   /** Download DDEV into Portside's tools folder. */
@@ -52,6 +79,7 @@ class Fixer {
     if (fix === "retry") return job && this.retry(job);
     if (fix === "start-engine") return this.startEngine();
     if (fix === "install-ddev") return this.installDdev();
+    if (fix === "install-built-in-engine") return this.installEngine();
     try {
       this.notify(await api.applyFix(fix));
     } catch (e) {

@@ -14,7 +14,13 @@
     project,
     onError,
     adminLinks = {},
-  }: { project: Project; onError: (msg: string) => void; adminLinks?: Record<string, string> } = $props();
+    onRefresh,
+  }: {
+    project: Project;
+    onError: (msg: string) => void;
+    adminLinks?: Record<string, string>;
+    onRefresh?: () => void;
+  } = $props();
 
   const running = $derived(project.status.toLowerCase().startsWith("running"));
   const busy = $derived(jobs.isBusy(project.name));
@@ -179,7 +185,10 @@
     <LogsDialog name={project.name} onClose={() => (showLogs = false)} />
   {/if}
   {#if showRemove}
-    <RemoveSiteDialog {project} {onError} onClose={() => (showRemove = false)} onRemoved={() => onError(`${project.name} was taken off the list.`)} />
+    <RemoveSiteDialog {project} {onError} onClose={() => (showRemove = false)} onRemoved={() => {
+        onError(`${project.name} was taken off the list.`);
+        onRefresh?.();
+      }} />
   {/if}
 
   {#if lastCommand}

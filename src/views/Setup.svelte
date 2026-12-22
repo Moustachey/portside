@@ -217,7 +217,7 @@
 
         {#if engine && engine.level !== "ok" && !engine.fix && rec && rec.choice !== "use-existing"}
           <li class="engine-pick">
-            {#if os !== "linux"}
+            {#if os !== "linux" && rec.choice !== "built-in"}
             <fieldset class="usage">
               <legend>I'll mostly use it for</legend>
               {#each [["personal", "Personal projects"], ["work", "Work or clients"]] as [value, text] (value)}
@@ -231,7 +231,16 @@
                 <p>{rec.reason}</p>
                 <p class="muted small">{rec.note}</p>
               </div>
-              {#if rec.url}
+              {#if rec.choice === "built-in"}
+                <button
+                  class="btn btn-primary"
+                  onclick={() => fixer.installEngine().then(runChecks)}
+                  disabled={fixer.engineInstalling !== null || system.length > 0}
+                  title={system.length ? "Do the step above first" : undefined}
+                >
+                  {fixer.engineInstalling ?? "Set it up"}
+                </button>
+              {:else if rec.url}
                 <button class="btn btn-primary" onclick={() => rec?.url && openUrl(rec.url)}>
                   {rec.choice === "docker-engine" ? "How to install" : "Download"}
                 </button>

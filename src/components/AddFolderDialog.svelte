@@ -29,8 +29,13 @@
   const selected = $derived(fresh.filter((s) => chosen[s.approot]));
   const folderName = $derived(scan.folder.split(/[\\/]/).filter(Boolean).pop() ?? scan.folder);
 
+  const same = (a: string, b: string) => a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
+  // The chosen folder itself, when it has DDEV settings and also holds other
+  // sites: probably leftover settings, so it isn't ticked unless asked.
+  const isParent = (approot: string) => scan.found.length > 1 && same(approot, scan.folder);
+
   onMount(() => {
-    for (const s of scan.found) if (!s.known) chosen[s.approot] = true;
+    for (const s of scan.found) if (!s.known && !isParent(s.approot)) chosen[s.approot] = true;
     dialog.showModal();
   });
 
@@ -79,6 +84,7 @@
             <span>
               <strong>{site.name}</strong>
               {#if site.known}<span class="tag">Already in your list</span>{/if}
+              {#if isParent(site.approot)}<span class="small muted">This folder holds the other sites but also has DDEV settings of its own.</span>{/if}
               <span class="mono small muted">{site.approot}</span>
             </span>
           </label>
@@ -87,8 +93,8 @@
     </ul>
     {#if sandbox}
       <p class="note small">
-        Dev sandbox: these are your real sites. Starting and stopping them here is fine, but removing one in Portside
-        also deletes its database.
+        Dev sandbox: these are your real sites. Starting and stopping them here is fine. Removing one only takes it off
+        Portside's list: its files and database stay.
       </p>
     {/if}
     <div class="buttons">
