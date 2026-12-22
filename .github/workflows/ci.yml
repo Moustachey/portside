@@ -9,6 +9,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # CI builds from scratch each time: incremental files only cost time.
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
   test:
     name: Test (${{ matrix.platform }})
@@ -18,9 +23,9 @@ jobs:
         platform: [ubuntu-22.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -49,10 +54,24 @@ jobs:
         working-directory: src-tauri
         run: cargo fmt --check
 
+      # On failure, the first error lines are also shown as annotations on the
+      # run's page, which anyone can read without signing in.
       - name: Clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets -- -D warnings
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy --all-targets -- -D warnings 2>&1 | tee ../clippy.log || {
+            grep -E "^(error|warning)" -A6 ../clippy.log | head -40 | sed 's/^/::error title=clippy::/'
+            exit 1
+          }
 
       - name: Tests
         working-directory: src-tauri
-        run: cargo test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test 2>&1 | tee ../test.log || {
+            grep -E "^---- |panicked at|left:|right:|assertion|^error" -A2 ../test.log | head -40 | sed 's/^/::error title=cargo test::/'
+            exit 1
+          }

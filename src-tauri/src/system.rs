@@ -112,10 +112,20 @@ async fn windows() -> Vec<Check> {
     let title = "Windows settings";
     let wsl = PathBuf::from(r"C:\Windows\System32\wsl.exe");
     let status = if wsl.exists() {
-        process::capture(&wsl, &["--status"])
-            .await
-            .map(|o| parse_wsl_status(&format!("{}\n{}", o.stdout, o.stderr)))
-            .unwrap_or(WslState::Unknown)
+        match process::capture(&wsl, &["--status"]).await {
+            Ok(o) => {
+                let text = format!("{}\n{}", o.stdout, o.stderr);
+                log::debug!(
+                    "wsl --status: {}",
+                    text.split_whitespace().collect::<Vec<_>>().join(" ")
+                );
+                parse_wsl_status(&text)
+            }
+            Err(e) => {
+                log::debug!("wsl --status failed: {e}");
+                WslState::Unknown
+            }
+        }
     } else {
         WslState::NotInstalled
     };
