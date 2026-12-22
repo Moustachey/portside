@@ -43,7 +43,10 @@ robocopy $source $dest /MIR /XD node_modules target dist .git test-results /XF .
 if ($LASTEXITCODE -ge 8) { Note "FAIL  copy repo (robocopy $LASTEXITCODE)"; Stop-Transcript | Out-Null; exit 1 }
 Set-Location $dest
 
-# 2. Tools
+# 2. Tools (add rustup's folder: apps started before Rust was installed
+# don't have it on PATH yet)
+$cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
+if ((Test-Path $cargoBin) -and ($env:Path -notlike "*$cargoBin*")) { $env:Path = "$cargoBin;$env:Path" }
 Note ""
 Note "Tools:"
 $missing = @()
