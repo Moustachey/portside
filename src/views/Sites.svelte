@@ -67,6 +67,8 @@
       .filter((p) => p.name.toLowerCase().includes(filter.trim().toLowerCase()))
       .sort((a, b) => Number(b.status === "running") - Number(a.status === "running") || a.name.localeCompare(b.name)),
   );
+  // Only "DDEV not found" offers to install it; other errors are shown as they are.
+  const ddevMissing = $derived(!!problem && problem.includes("Portside can't find it"));
   const canStart = $derived(engine?.providersInstalled.some((p) => p !== "WSL") ?? false);
   const installed = $derived(!!engine?.dockerCli || canStart);
   const runningCount = $derived(projects.filter((p) => p.status === "running").length);
@@ -128,7 +130,16 @@
     />
   {/if}
 
-  {#if problem}
+  {#if problem && !ddevMissing}
+    <div class="notice warning card" role="alert">
+      <strong>Portside couldn't read your sites from DDEV.</strong>
+      <p>{problem}</p>
+      <p class="row">
+        <button class="btn" onclick={() => fixer.openHealth?.()}>Open Health</button>
+        <button class="btn" onclick={onRefresh}>Check again</button>
+      </p>
+    </div>
+  {:else if problem}
     <div class="notice info card" role="status">
       <strong>Portside can't find DDEV yet.</strong>
       <p>Portside can download and set it up for you. No password or terminal needed.</p>

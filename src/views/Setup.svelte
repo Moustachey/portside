@@ -52,6 +52,61 @@
       fixingSystem = null;
     }
   }
+  // "Set up everything": runs each fix in order, re-checking between steps.
+  let autoStep = $state<string | null>(null);
+  let autoNote = $state<string | null>(null);
+  const RESUME_KEY = "portside-setup-resume";
+  const canAuto = $derived(
+    [...system, ddev, engine, https].some((c) => c && c.level !== "ok" && c.fix && c.fix !== "open-health"),
+  );
+  async function setupAll() {
+    autoNote = null;
+    try {
+      localStorage.setItem(RESUME_KEY, "1");
+    } catch {
+      // Resuming after a restart is a convenience only.
+    }
+    try {
+      for (const c of system) {
+        if (!c.fix) continue;
+        autoStep = c.fixLabel ?? c.title;
+        await fixer.run(c.fix);
+        await runChecks();
+        if (system.length) {
+          autoNote =
+            "Windows needs a restart to finish this. Restart, then open Portside: setup carries on from here.";
+          return;
+        }
+      }
+      if (ddev?.fix === "install-ddev") {
+        autoStep = "Installing DDEV";
+        await fixer.installDdev();
+        await runChecks();
+      }
+      if (engine && engine.level !== "ok" && engine.fix) {
+        autoStep = engine.fixLabel ?? "Setting up Docker";
+        if (engine.fix === "install-built-in-engine") await fixer.installEngine();
+        else if (engine.fix === "start-engine") await fixer.startEngine();
+        else await fixer.run(engine.fix);
+        await runChecks();
+      }
+      if (https?.fix === "trust-https") {
+        autoStep = "Trusting HTTPS";
+        await fixer.run("trust-https");
+        await runChecks();
+      }
+      if (engine && engine.level !== "ok" && !engine.fix) {
+        autoNote = "Choose a container engine below to finish. Portside finds it by itself once it's installed.";
+      }
+    } finally {
+      autoStep = null;
+      try {
+        localStorage.removeItem(RESUME_KEY);
+      } catch {
+        // See above.
+      }
+    }
+  }
   const essentialsOk = $derived(
     ddev?.level === "ok" && engine?.level === "ok" && !system.some((c) => c.level === "problem"),
   );
@@ -114,6 +169,17 @@
   });
 
   onMount(async () => {
+    let resume = false;
+    try {
+      resume = localStorage.getItem(RESUME_KEY) === "1";
+    } catch {
+      // No storage: start from the beginning.
+    }
+    if (resume) {
+      step = 1;
+      await runChecks();
+      setupAll();
+    }
     folder = settings.sitesFolder || (await api.sitesFolder());
     packs = await api.listPacks().catch(() => []);
   });
@@ -145,6 +211,15 @@
     {:else if step === 1}
       <h1>Essentials</h1>
       <p class="muted">Portside needs DDEV and a container engine (Docker) to run your sites.</p>
+      {#if canAuto || autoStep}
+        <div class="auto">
+          <button class="btn btn-primary" onclick={setupAll} disabled={autoStep !== null}>
+            {autoStep ? `${autoStep}…` : "Set up everything for me"}
+          </button>
+          <span class="muted small">Installs and starts what's missing, one step at a time. Windows may ask for permission.</span>
+        </div>
+      {/if}
+      {#if autoNote}<p class="note small" role="status">{autoNote}</p>{/if}
 
       {#if system.length}
         <div class="first card" role="alert">
@@ -399,6 +474,18 @@
   }
   .body {
     min-width: 0;
+  }
+  .note {
+    padding: var(--ps-space-2) var(--ps-space-3);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-warning-bg);
+  }
+  .auto {
+    display: flex;
+    align-items: center;
+    gap: var(--ps-space-3);
+    flex-wrap: wrap;
+    margin: var(--ps-space-3) 0;
   }
   .body p {
     color: var(--ps-text-muted);

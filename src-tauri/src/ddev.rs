@@ -71,9 +71,15 @@ fn first_line(s: &str) -> String {
 pub async fn list(ddev: &Path) -> AppResult<Vec<Project>> {
     let out = process::capture_ddev(ddev, &["list", "-j"]).await?;
     if !out.success && out.stdout.trim().is_empty() {
+        log::warn!("ddev list failed: {}", out.stderr.trim());
         return Err(AppError::UnexpectedOutput(first_line(&out.stderr)));
     }
-    let mut projects = parse_list_output(&out.stdout)?;
+    let mut projects = parse_list_output(&out.stdout).inspect_err(|e| {
+        log::warn!(
+            "ddev list output not understood ({e}): {}",
+            out.stdout.trim()
+        );
+    })?;
     if crate::wsl::is_wsl_ddev(ddev) {
         // Paths inside Portside's WSL system, as Windows sees them.
         for p in &mut projects {
