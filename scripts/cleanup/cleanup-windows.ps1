@@ -62,7 +62,8 @@ if (-not (Test-Path $Sandbox)) {
     $reported = $ver.'global-ddev-dir'
   } catch { $reported = $null }
   $expected = (Join-Path $Sandbox "ddev")
-  $norm = { param($p) if ($p) { $p.Replace('/', '\').TrimEnd('\').ToLower() } }
+  # DDEV may report "/c/Users/..." instead of "C:\Users\...".
+  $norm = { param($p) if ($p) { ($p -replace '^/([a-zA-Z])/', '$1:/').Replace('/', '\').TrimEnd('\').ToLower() } }
   # Safety: only continue if DDEV really uses the sandbox, never your ~\.ddev.
   if ((& $norm $reported) -eq (& $norm $expected)) {
     # Only sites Portside created itself are deleted. Sites you added from

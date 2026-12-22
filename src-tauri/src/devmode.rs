@@ -68,21 +68,30 @@ pub fn supports_sandbox(ddev_version: &str) -> bool {
 /// Does DDEV's reported global folder match the sandbox folder? Paths are
 /// compared loosely: DDEV may print `~` for the home folder.
 pub fn same_dir(reported: &str, expected: &Path) -> bool {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    let reported = reported.trim();
-    let reported = match reported.strip_prefix('~') {
-        Some(rest) => home.join(rest.trim_start_matches(['/', '\\'])),
-        None => PathBuf::from(reported),
-    };
     let norm = |p: &Path| {
         p.to_string_lossy()
             .replace('\\', "/")
             .trim_end_matches('/')
             .to_lowercase()
     };
-    norm(&reported) == norm(expected)
+    norm(&ddev_dir_path(reported)) == norm(expected)
+}
+
+/// A folder as DDEV reports it, as a real path: expands `~`, and turns
+/// "/c/Users/..." (how DDEV can write Windows paths) into "C:/Users/...".
+pub fn ddev_dir_path(reported: &str) -> PathBuf {
+    let reported = reported.trim();
+    if let Some(rest) = reported.strip_prefix('~') {
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        return home.join(rest.trim_start_matches(['/', '\\']));
+    }
+    let b = reported.as_bytes();
+    if cfg!(windows) && b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {
+        return PathBuf::from(format!("{}:{}", b[1] as char, &reported[2..]));
+    }
+    PathBuf::from(reported)
 }
 
 /// Project names in a DDEV `project_list.yaml`: the top-level keys.
@@ -131,11 +140,21 @@ mod tests {
 
     #[test]
     fn dirs_compare_loosely() {
-        let home = std::env::var("HOME").unwrap_or_default();
+        let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let home = std::env::var(var).unwrap_or_default();
         let expected = PathBuf::from(format!("{home}/x/ddev"));
         assert!(same_dir("~/x/ddev", &expected));
         assert!(same_dir(&format!("{home}/x/ddev/"), &expected));
         assert!(!same_dir("~/.ddev", &expected));
+        if cfg!(windows) {
+            let win = PathBuf::from(r"C:\Users\Luke\AppData\Roaming\x\ddev");
+            assert!(same_dir("/c/Users/Luke/AppData/Roaming/x/ddev", &win));
+            assert!(same_dir(r"C:\Users\Luke\AppData\Roaming\x\ddev\", &win));
+            assert!(!same_dir("/d/Users/Luke/AppData/Roaming/x/ddev", &win));
+            assert_eq!(ddev_dir_path("/c/Users/x"), PathBuf::from("c:/Users/x"));
+        } else {
+            assert_eq!(ddev_dir_path("/c/Users/x"), PathBuf::from("/c/Users/x"));
+        }
     }
 
     #[test]

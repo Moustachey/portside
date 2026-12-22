@@ -313,6 +313,11 @@ pub fn spawn_steps(
                 .map(|l| l.iter().cloned().collect::<Vec<_>>().join("\n"))
                 .unwrap_or_default();
             let e = translate::explain(&text).unwrap_or_else(|| translate::fallback(&text));
+            let docker_installed = crate::paths::find_executable("docker").is_some()
+                || crate::engine::installed_providers()
+                    .iter()
+                    .any(|p| p != "WSL");
+            let e = translate::for_engine(e, docker_installed);
             log::warn!("job {job_id} explanation: {} | {}", e.title, e.detail);
             Some(e)
         };

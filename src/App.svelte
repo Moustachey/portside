@@ -80,9 +80,11 @@
   }
 
   async function checkUpdates(manual = false) {
-    update = await checkForUpdate();
-    if (manual && !update) toast = "Portside is up to date.";
-    if (manual && !update) setTimeout(() => (toast = null), 3000);
+    const result = await checkForUpdate();
+    update = result === "failed" ? null : result;
+    if (!manual || update) return;
+    toast = result === "failed" ? "Couldn't check for updates. Try again later." : "Portside is up to date.";
+    setTimeout(() => (toast = null), 3000);
   }
 
   async function doUpdate() {
@@ -128,7 +130,8 @@
       await refresh();
       adminLinks = await api.adminLinks().catch(() => ({}));
       runChecks(true);
-      if (s.checkUpdatesOnLaunch) checkUpdates();
+      // Development builds aren't released, so there's nothing to update to.
+      if (s.checkUpdatesOnLaunch && appInfo.build === "release") checkUpdates();
     })();
 
     // Light polling only while the window is visible (event-driven status arrives in Stage 1).

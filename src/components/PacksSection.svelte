@@ -1,4 +1,15 @@
 <script lang="ts">
+  // Plain-English names for Pack permissions.
+  const PERMISSION_LABELS: Record<string, string> = {
+    "run-ddev": "run DDEV commands",
+    "read-project-files": "read site files",
+    "write-project-files": "change site files",
+    network: "download from the internet",
+  };
+  function permissionLabel(p: string) {
+    return PERMISSION_LABELS[p] ?? p;
+  }
+
   import { onMount } from "svelte";
   import { api, errorMessage, type PackEntry } from "../lib/api";
 
@@ -59,7 +70,7 @@
             {#if pack.source === "user"}<span class="tag">Yours</span>{/if}
             {#if pack.manifest?.description}<span class="desc muted">{pack.manifest.description}</span>{/if}
             {#if pack.manifest?.permissions.length}
-              <span class="desc muted">Can: {pack.manifest.permissions.join(", ")}</span>
+              <span class="desc muted">Can: {pack.manifest.permissions.map(permissionLabel).join(", ")}</span>
             {/if}
             {#each pack.problems as problem (problem)}<span class="desc error">{problem}</span>{/each}
           </span>

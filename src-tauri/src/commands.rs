@@ -469,15 +469,7 @@ async fn project_list_path(bin: &std::path::Path) -> AppResult<PathBuf> {
         .ok_or_else(|| {
             AppError::UnexpectedOutput("DDEV didn't say where its settings are.".into())
         })?;
-    let dir = match dir.strip_prefix('~') {
-        Some(rest) => {
-            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            home.join(rest.trim_start_matches(['/', '\\']))
-        }
-        None => PathBuf::from(dir),
-    };
+    let dir = crate::devmode::ddev_dir_path(dir);
     Ok(dir.join("project_list.yaml"))
 }
 

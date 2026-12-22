@@ -38,7 +38,50 @@ pub async fn capture(program: &Path, args: &[&str]) -> std::io::Result<Captured>
     let out = command(program).args(args).output().await?;
     Ok(Captured {
         success: out.status.success(),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        stdout: decode(&out.stdout),
+        stderr: decode(&out.stderr),
     })
+}
+
+/// Command output as text. Some Windows tools (notably `wsl.exe`) write
+/// UTF-16, which would otherwise come out with a NUL after every letter.
+pub fn decode(bytes: &[u8]) -> String {
+    let body = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes);
+    let looks_utf16 = body.len() >= 2
+        && body.len() % 2 == 0
+        && body.iter().skip(1).step_by(2).filter(|b| **b == 0).count() * 2 >= body.len() / 2;
+    if bytes.starts_with(&[0xFF, 0xFE]) || looks_utf16 {
+        let units: Vec<u16> = body
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode;
+
+    fn utf16(s: &str) -> Vec<u8> {
+        s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn decodes_utf8() {
+        assert_eq!(decode(b"hello\n"), "hello\n");
+        assert_eq!(decode("caf\u{e9}".as_bytes()), "caf\u{e9}");
+        assert_eq!(decode(b""), "");
+    }
+
+    #[test]
+    fn decodes_utf16_from_wsl() {
+        let text = "The Windows Subsystem for Linux is not installed.";
+        assert_eq!(decode(&utf16(text)), text);
+        let mut bom = vec![0xFF, 0xFE];
+        bom.extend(utf16("Default Version: 2"));
+        assert_eq!(decode(&bom), "Default Version: 2");
+    }
 }

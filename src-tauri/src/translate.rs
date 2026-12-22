@@ -226,12 +226,35 @@ pub fn fallback(output: &str) -> Explanation {
     }
 }
 
+/// "Docker isn't running" only helps when there's a Docker app to start.
+/// With nothing installed, point to Health, which sets one up.
+pub fn for_engine(e: Explanation, docker_installed: bool) -> Explanation {
+    if e.fix == Some(FixId::StartEngine) && !docker_installed {
+        Explanation {
+            title: "Docker isn't set up yet".into(),
+            detail: "Your sites run inside Docker, which isn't on this computer yet. Health shows what to set up, with a button for each step.".into(),
+            fix: Some(FixId::OpenHealth),
+        }
+    } else {
+        e
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn fix(out: &str) -> Option<FixId> {
         explain(out).and_then(|e| e.fix)
+    }
+
+    #[test]
+    fn docker_missing_points_to_health() {
+        let out = "Cannot connect to the Docker daemon. Is the docker daemon running?";
+        let e = for_engine(explain(out).unwrap(), false);
+        assert_eq!(e.fix, Some(FixId::OpenHealth));
+        let e = for_engine(explain(out).unwrap(), true);
+        assert_eq!(e.fix, Some(FixId::StartEngine));
     }
 
     #[test]

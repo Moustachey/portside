@@ -30,7 +30,8 @@ function Step($name, [scriptblock]$block) {
   Write-Host "=== $name ==="
   $global:LASTEXITCODE = 0
   $started = Get-Date
-  try { & $block | Out-Host; $code = $LASTEXITCODE } catch { Write-Host $_; $code = 1 }
+  # 2>&1 so tool errors (cargo, rustc) land in run.log too.
+  try { & $block 2>&1 | ForEach-Object { "$_" } | Out-Host; $code = $LASTEXITCODE } catch { Write-Host $_; $code = 1 }
   $secs = [int]((Get-Date) - $started).TotalSeconds
   if ($code -eq 0) { Note "PASS  $name ($secs s)" } else { Note "FAIL  $name (exit $code, $secs s)" }
   return ($code -eq 0)
@@ -39,8 +40,14 @@ function Step($name, [scriptblock]$block) {
 # 1. Copy the repo (keeps node_modules and target in the copy between runs).
 Note "Source: $source"
 Note "Copy:   $dest"
-robocopy $source $dest /MIR /XD node_modules target dist .git test-results /XF .DS_Store /NFL /NDL /NJH /NJS /NP | Out-Null
+# Close a debug app left open by an earlier run: Windows locks its files.
+$exe = Join-Path $dest "src-tauri\target\debug\portside.exe"
+Get-Process portside -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
+robocopy $source $dest /MIR /XD node_modules target dist .git gen test-results /XF .DS_Store /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { Note "FAIL  copy repo (robocopy $LASTEXITCODE)"; Stop-Transcript | Out-Null; exit 1 }
+# Files from a network share can arrive read-only, which stops the build
+# from rewriting them.
+attrib -R "$dest\*" /S /D 2>&1 | Out-Null
 Set-Location $dest
 
 # 2. Tools (add rustup's folder: apps started before Rust was installed
@@ -89,7 +96,6 @@ Pop-Location
 # 4. Debug app build and smoke test (debug builds always use the DDEV sandbox).
 if (-not $SkipBuild) {
   $built = Step "tauri build --debug" { npx tauri build --debug --no-bundle }
-  $exe = Join-Path $dest "src-tauri\target\debug\portside.exe"
   if ($built -and (Test-Path $exe)) {
     Get-Process portside -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
     $logDir = Join-Path $env:LOCALAPPDATA "app.getportside.portside\logs"

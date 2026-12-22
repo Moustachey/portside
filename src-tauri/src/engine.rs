@@ -129,9 +129,9 @@ pub fn installed_providers() -> Vec<String> {
                 found.push("Rancher Desktop".into());
             }
         }
-        if paths::find_executable("wsl").is_some() {
-            found.push("WSL".into());
-        }
+        // WSL isn't listed: wsl.exe exists on every Windows 11 even when WSL
+        // is off, and it isn't a Docker app. The Windows settings check
+        // covers it.
     }
 
     #[cfg(target_os = "linux")]

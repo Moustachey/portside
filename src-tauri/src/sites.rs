@@ -772,7 +772,7 @@ mod tests {
 
     #[test]
     fn broad_folders_refused() {
-        let home = std::env::var("HOME").unwrap();
+        let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
         assert!(too_broad(Path::new(&home)));
         assert!(too_broad(Path::new("/")));
         assert!(!too_broad(&Path::new(&home).join("Sites/one")));

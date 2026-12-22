@@ -388,9 +388,13 @@
     gap: var(--ps-space-3);
     align-items: start;
   }
+  .body {
+    min-width: 0;
+  }
   .body p {
     color: var(--ps-text-muted);
     margin-top: 2px;
+    overflow-wrap: anywhere;
   }
   .level {
     font-size: var(--ps-font-size-sm);

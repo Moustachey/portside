@@ -68,6 +68,7 @@
       .sort((a, b) => Number(b.status === "running") - Number(a.status === "running") || a.name.localeCompare(b.name)),
   );
   const canStart = $derived(engine?.providersInstalled.some((p) => p !== "WSL") ?? false);
+  const installed = $derived(!!engine?.dockerCli || canStart);
   const runningCount = $derived(projects.filter((p) => p.status === "running").length);
 </script>
 
@@ -140,7 +141,7 @@
     </div>
   {:else if engine && !engine.running}
     <div class="notice warning card" role="alert">
-      <strong>Docker isn't running, so your sites can't start.</strong>
+      <strong>{installed ? "Docker isn't running" : "Docker isn't set up yet"}, so your sites can't start.</strong>
       {#if canStart}
         <p>Press Start Docker and Portside will take care of the rest.</p>
       {:else}
@@ -151,6 +152,8 @@
           <button class="btn btn-primary" disabled={fixer.engineStarting} onclick={() => fixer.startEngine()}>
             {fixer.engineStarting ? "Starting Docker…" : "Start Docker"}
           </button>
+        {:else if !installed}
+          <button class="btn btn-primary" onclick={() => fixer.openHealth?.()}>Set up Docker</button>
         {/if}
         <button class="btn" onclick={onRefresh}>Check again</button>
       </p>
