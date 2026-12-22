@@ -4,8 +4,8 @@
   import JobPanel from "../components/JobPanel.svelte";
   import { fixer } from "../lib/fixes.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-  import { api, errorMessage, type SiteLogin } from "../lib/api";
-  import { jobs } from "../lib/jobs.svelte";
+  import { api, errorMessage, type ScanResult, type SiteLogin } from "../lib/api";
+  import AddFolderDialog from "../components/AddFolderDialog.svelte";
   import { copyText } from "../lib/clipboard";
   import NewSiteDialog from "../components/NewSiteDialog.svelte";
 
@@ -20,6 +20,7 @@
     adminLinks,
     onPacksChanged,
     creating = $bindable(false),
+    sandbox = false,
   }: {
     projects: Project[];
     engine: EngineStatus | null;
@@ -31,20 +32,26 @@
     adminLinks: Record<string, string>;
     onPacksChanged: () => void;
     creating?: boolean;
+    sandbox?: boolean;
   } = $props();
 
   let newLogin = $state<{ site: string; login: SiteLogin } | null>(null);
   let copied = $state(false);
 
+  let scanResult = $state<ScanResult | null>(null);
+  let scanning = $state(false);
+
+  /** Look for sites in a folder first; nothing changes until confirmed. */
   async function addFolder() {
     const folder = await pickFolder({ directory: true, multiple: false });
     if (typeof folder !== "string") return;
-    const label = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
+    scanning = true;
     try {
-      const retry = () => api.addExistingSite(folder);
-      jobs.add(await retry(), `Adding ${label}`, { retry });
+      scanResult = await api.scanFolder(folder);
     } catch (e) {
       onError(errorMessage(e));
+    } finally {
+      scanning = false;
     }
   }
 
@@ -72,7 +79,7 @@
     </div>
     <div class="tools">
       <button class="btn btn-primary" onclick={() => (creating = true)}>New site</button>
-      <button class="btn" onclick={addFolder}>Add folder…</button>
+      <button class="btn" onclick={addFolder} disabled={scanning}>{scanning ? "Looking…" : "Add folder…"}</button>
       <label class="visually-hidden" for="site-filter">Filter sites</label>
       <input id="site-filter" class="search" placeholder="Filter sites" bind:value={filter} />
       <button class="btn" onclick={onRefresh} disabled={loading}>{loading ? "Refreshing…" : "Refresh"}</button>
@@ -94,6 +101,19 @@
         <button class="btn btn-ghost" onclick={() => (newLogin = null)} aria-label="Dismiss">✕</button>
       </div>
     </div>
+  {/if}
+
+  {#if scanResult}
+    <AddFolderDialog
+      scan={scanResult}
+      {sandbox}
+      onClose={() => (scanResult = null)}
+      onAdded={(msg) => {
+        onError(msg);
+        onRefresh();
+      }}
+      {onError}
+    />
   {/if}
 
   {#if creating}

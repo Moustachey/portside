@@ -179,7 +179,7 @@
     <LogsDialog name={project.name} onClose={() => (showLogs = false)} />
   {/if}
   {#if showRemove}
-    <RemoveSiteDialog {project} {onError} onClose={() => (showRemove = false)} />
+    <RemoveSiteDialog {project} {onError} onClose={() => (showRemove = false)} onRemoved={() => onError(`${project.name} was taken off the list.`)} />
   {/if}
 
   {#if lastCommand}

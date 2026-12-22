@@ -144,6 +144,18 @@ export type SiteTemplate = string;
 
 export type LogService = "web" | "db";
 
+export interface FoundSite {
+  name: string;
+  approot: string;
+  known: boolean;
+}
+
+export interface ScanResult {
+  folder: string;
+  found: FoundSite[];
+  tooBroad: boolean;
+}
+
 export interface StarterInfo {
   key: string;
   label: string;
@@ -188,6 +200,12 @@ export const api = {
   openLogsFolder: () => invoke<void>("open_logs_folder"),
   diagnostics: () => invoke<{ path: string; text: string }>("diagnostics"),
   frontendLog: (message: string) => invoke<void>("frontend_log", { message }),
+  createdSites: () => invoke<string[]>("created_sites"),
+  unlistSite: (name: string) => invoke<boolean>("unlist_site", { name }),
+  cancelJob: (jobId: number) => invoke<boolean>("cancel_job", { jobId }),
+  scanFolder: (folder: string) => invoke<ScanResult>("scan_folder", { folder }),
+  registerSites: (sites: FoundSite[]) =>
+    invoke<{ added: string[]; skipped: [string, string][] }>("register_sites", { sites }),
   runDoctor: () => invoke<Check[]>("run_doctor"),
   applyFix: (fix: FixId) => invoke<string>("apply_fix", { fix }),
   listPacks: () => invoke<PackEntry[]>("list_packs"),

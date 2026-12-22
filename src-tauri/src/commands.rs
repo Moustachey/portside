@@ -15,7 +15,7 @@ use crate::paths;
 use crate::recommend::{self, Inputs, Recommendation, Usage};
 use crate::settings::{self, Settings, SettingsState};
 use crate::shell;
-use crate::sites::{self, BasicKind, Logins, SiteLogin};
+use crate::sites::{self, BasicKind, FoundSite, Logins, SiteLogin};
 use std::collections::BTreeMap;
 
 fn current_settings(state: &State<SettingsState>) -> Settings {
@@ -181,13 +181,31 @@ pub async fn run_action(
 /// In the sandbox, "Power off" would stop every DDEV site on the computer,
 /// including the developer's own. Stop only the sandbox's sites instead.
 fn sandboxed(args: Vec<String>) -> Vec<String> {
-    if crate::devmode::sandbox_home().is_some()
-        && args.first().map(String::as_str) == Some("poweroff")
-    {
-        log::info!("Sandbox: power off replaced with stop --all");
-        return vec!["stop".into(), "--all".into()];
+    if crate::devmode::sandbox_home().is_none() {
+        return args;
     }
-    args
+    let own = crate::devmode::sandbox_projects().unwrap_or_default();
+    let out = sandbox_args(args, &own);
+    log::debug!("Sandbox: running ddev {}", out.join(" "));
+    out
+}
+
+/// In the dev sandbox, group actions must never reach sites outside it.
+/// `ddev poweroff`, `start --all` and `stop --all` act on every site Docker
+/// knows about, so they are replaced with the sandbox's own sites by name.
+/// With no sandbox sites, a harmless `ddev list` runs instead.
+fn sandbox_args(args: Vec<String>, own: &[String]) -> Vec<String> {
+    let verb = match args.as_slice() {
+        [v] if v == "poweroff" => "stop",
+        [v, all] if all == "--all" && (v == "start" || v == "stop") => v.as_str(),
+        _ => return args,
+    };
+    if own.is_empty() {
+        return vec!["list".into()];
+    }
+    let mut out = vec![verb.to_string()];
+    out.extend(own.iter().cloned());
+    out
 }
 
 /// The terminal command equivalent to an action ("Copy as DDEV command").
@@ -415,6 +433,7 @@ pub async fn create_site(
         }
         _ => None,
     };
+    sites::CreatedSites::new(&app.path().app_data_dir()?).add(&name, &dir)?;
     let steps = plan_for(&tpl, &name, &dir, login.as_ref());
     let preview = sites::preview(&steps, login.as_ref().map(|l| l.password.as_str()));
     let job = ddev::spawn_steps(&app, bin, steps, preview)?;
@@ -425,7 +444,108 @@ pub async fn create_site(
     })
 }
 
-/// Add a folder as a site: set it up if needed, then start it.
+/// Stop a running job.
+#[tauri::command]
+pub fn cancel_job(job_id: u64) -> bool {
+    ddev::cancel_job(job_id)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanResult {
+    folder: String,
+    found: Vec<FoundSite>,
+    /// The folder is too broad (home folder or a whole drive) to set up as
+    /// a single site.
+    too_broad: bool,
+}
+
+/// DDEV's global site list file, as DDEV reports it (honours the sandbox).
+async fn project_list_path(bin: &std::path::Path) -> AppResult<PathBuf> {
+    let v = ddev::version(bin).await?;
+    let dir = v
+        .get("global-ddev-dir")
+        .and_then(|x| x.as_str())
+        .ok_or_else(|| {
+            AppError::UnexpectedOutput("DDEV didn't say where its settings are.".into())
+        })?;
+    let dir = match dir.strip_prefix('~') {
+        Some(rest) => {
+            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            home.join(rest.trim_start_matches(['/', '\\']))
+        }
+        None => PathBuf::from(dir),
+    };
+    Ok(dir.join("project_list.yaml"))
+}
+
+/// Look for DDEV sites in a folder and its subfolders. Changes nothing.
+#[tauri::command]
+pub async fn scan_folder(state: State<'_, SettingsState>, folder: String) -> AppResult<ScanResult> {
+    let dir = PathBuf::from(&folder);
+    if !dir.is_dir() {
+        return Err(AppError::InvalidSettings(format!(
+            "\"{folder}\" isn't a folder Portside can open."
+        )));
+    }
+    let scan_dir = dir.clone();
+    let mut found = tokio::task::spawn_blocking(move || sites::scan(&scan_dir))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))?;
+    if let Ok(bin) = ddev_binary(&state) {
+        if let Ok(list) = project_list_path(&bin).await {
+            let known = sites::parse_registered(&std::fs::read_to_string(list).unwrap_or_default());
+            for f in &mut found {
+                f.known = known.iter().any(|(n, _)| n == &f.name);
+            }
+        }
+    }
+    log::info!("scan {}: {} sites found", dir.display(), found.len());
+    Ok(ScanResult {
+        folder,
+        too_broad: sites::too_broad(&dir),
+        found,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterResult {
+    added: Vec<String>,
+    skipped: Vec<(String, String)>,
+}
+
+/// Add found sites to DDEV's list without starting or changing them.
+#[tauri::command]
+pub async fn register_sites(
+    state: State<'_, SettingsState>,
+    sites: Vec<FoundSite>,
+) -> AppResult<RegisterResult> {
+    let bin = ddev_binary(&state)?;
+    let list = project_list_path(&bin).await?;
+    // Only folders that really are DDEV sites.
+    let sites: Vec<FoundSite> = sites
+        .into_iter()
+        .filter(|s| {
+            PathBuf::from(&s.approot)
+                .join(".ddev")
+                .join("config.yaml")
+                .is_file()
+        })
+        .collect();
+    let (added, skipped) = crate::sites::register(&list, &sites)?;
+    log::info!(
+        "registered {added:?} in {}; skipped {skipped:?}",
+        list.display()
+    );
+    Ok(RegisterResult { added, skipped })
+}
+
+/// Set up a plain folder (no DDEV site in it or below it) as a new site,
+/// then start it. Refuses home folders, whole drives and folders that
+/// contain sites.
 #[tauri::command]
 pub async fn add_existing_site(
     app: AppHandle,
@@ -437,6 +557,23 @@ pub async fn add_existing_site(
         return Err(AppError::InvalidSettings(format!(
             "\"{folder}\" isn't a folder Portside can open."
         )));
+    }
+    if sites::too_broad(&dir) {
+        return Err(AppError::InvalidSettings(
+            "That folder is too big to be one site. Pick the folder of a single site.".into(),
+        ));
+    }
+    let scan_dir = dir.clone();
+    let found = tokio::task::spawn_blocking(move || sites::scan(&scan_dir))
+        .await
+        .unwrap_or_default();
+    if found
+        .iter()
+        .any(|s| std::path::Path::new(&s.approot) != dir)
+    {
+        return Err(AppError::InvalidSettings(
+            "This folder has sites inside it, so it can't be a site itself. Add the sites inside it instead.".into(),
+        ));
     }
     let bin = ddev_binary(&state)?;
     let steps = sites::plan_existing(&dir);
@@ -493,6 +630,28 @@ pub fn stop_logs(streams: State<LogStreams>, stream_id: u64) {
     streams.stop(stream_id);
 }
 
+/// Names of sites Portside created itself.
+#[tauri::command]
+pub fn created_sites(app: AppHandle) -> AppResult<Vec<String>> {
+    Ok(sites::CreatedSites::new(&app.path().app_data_dir()?)
+        .all()
+        .into_iter()
+        .map(|s| s.name)
+        .collect())
+}
+
+/// Take a site off Portside's list only. Its files, settings and database
+/// are left exactly as they are.
+#[tauri::command]
+pub async fn unlist_site(state: State<'_, SettingsState>, name: String) -> AppResult<bool> {
+    ddev::validate_project_name(&name)?;
+    let bin = ddev_binary(&state)?;
+    let list = project_list_path(&bin).await?;
+    let removed = sites::unregister(&list, &name)?;
+    log::info!("unlisted {name} from {}: {removed}", list.display());
+    Ok(removed)
+}
+
 /// Remove a site from DDEV. Its files stay where they are.
 #[tauri::command]
 pub async fn remove_site(
@@ -501,6 +660,16 @@ pub async fn remove_site(
     name: String,
     keep_backup: bool,
 ) -> AppResult<JobStarted> {
+    // In the sandbox, only sites Portside created may be deleted: an added
+    // site is someone's real site, shared with their own DDEV.
+    if crate::devmode::sandbox_home().is_some()
+        && !sites::CreatedSites::new(&app.path().app_data_dir()?).contains(&name)
+    {
+        return Err(AppError::InvalidSettings(
+            "In the dev sandbox, sites you added can only be taken off the list, not deleted."
+                .into(),
+        ));
+    }
     let bin = ddev_binary(&state)?;
     ddev::spawn_job(&app, bin, logs::remove_args(&name, keep_backup)?)
 }
@@ -582,4 +751,44 @@ pub struct Diagnostics {
 pub fn frontend_log(message: String) {
     let short: String = message.chars().take(2000).collect();
     log::warn!("window: {short}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sandbox_args;
+
+    fn v(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn group_actions_only_reach_sandbox_sites() {
+        let own = v(&["a", "b"]);
+        assert_eq!(sandbox_args(v(&["poweroff"]), &own), v(&["stop", "a", "b"]));
+        assert_eq!(
+            sandbox_args(v(&["stop", "--all"]), &own),
+            v(&["stop", "a", "b"])
+        );
+        assert_eq!(
+            sandbox_args(v(&["start", "--all"]), &own),
+            v(&["start", "a", "b"])
+        );
+    }
+
+    #[test]
+    fn group_actions_with_no_sandbox_sites_do_nothing() {
+        assert_eq!(sandbox_args(v(&["poweroff"]), &[]), v(&["list"]));
+        assert_eq!(sandbox_args(v(&["stop", "--all"]), &[]), v(&["list"]));
+    }
+
+    #[test]
+    fn single_site_actions_are_unchanged() {
+        let own = v(&["a"]);
+        assert_eq!(sandbox_args(v(&["start", "a"]), &own), v(&["start", "a"]));
+        assert_eq!(
+            sandbox_args(v(&["restart", "a"]), &own),
+            v(&["restart", "a"])
+        );
+        assert_eq!(sandbox_args(v(&["list", "-j"]), &own), v(&["list", "-j"]));
+    }
 }

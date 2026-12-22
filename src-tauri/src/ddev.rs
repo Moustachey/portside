@@ -176,6 +176,29 @@ struct JobFinished {
     code: Option<i32>,
     /// Plain-English reason, only when the job failed.
     explanation: Option<Explanation>,
+    /// The person pressed Cancel.
+    cancelled: bool,
+}
+
+/// Cancel switches for running jobs.
+fn cancels() -> &'static Mutex<std::collections::HashMap<u64, Arc<tokio::sync::Notify>>> {
+    static MAP: std::sync::OnceLock<
+        Mutex<std::collections::HashMap<u64, Arc<tokio::sync::Notify>>>,
+    > = std::sync::OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+/// Stop a running job: its current command is ended and later steps skipped.
+pub fn cancel_job(job_id: u64) -> bool {
+    let n = cancels().lock().ok().and_then(|m| m.get(&job_id).cloned());
+    match n {
+        Some(n) => {
+            log::info!("job {job_id} cancel requested");
+            n.notify_one();
+            true
+        }
+        None => false,
+    }
 }
 
 /// Keep the last lines of a job's output so a failure can be explained.
@@ -253,21 +276,36 @@ pub fn spawn_steps(
     let app = app.clone();
     let log = Arc::new(Mutex::new(VecDeque::new()));
 
+    let cancel = Arc::new(tokio::sync::Notify::new());
+    if let Ok(mut m) = cancels().lock() {
+        m.insert(job_id, cancel.clone());
+    }
+
     tauri::async_runtime::spawn(async move {
         let mut result = (true, Some(0));
+        let mut cancelled = false;
         for step in steps {
-            result = run_step(&app, job_id, &ddev, &step, &log).await;
-            if !result.0 {
+            let (ok, code, was_cancelled) =
+                run_step(&app, job_id, &ddev, &step, &log, &cancel).await;
+            result = (ok, code);
+            if was_cancelled {
+                cancelled = true;
+                break;
+            }
+            if !ok {
                 break;
             }
         }
-        let (success, code) = result;
+        if let Ok(mut m) = cancels().lock() {
+            m.remove(&job_id);
+        }
+        let (success, code) = if cancelled { (false, None) } else { result };
         if success {
             log::info!("job {job_id} finished");
         } else {
             log::warn!("job {job_id} failed with exit code {code:?}");
         }
-        let explanation = if success {
+        let explanation = if success || cancelled {
             None
         } else {
             let text = log
@@ -285,6 +323,7 @@ pub fn spawn_steps(
                 success,
                 code,
                 explanation,
+                cancelled,
             },
         );
     });
@@ -292,14 +331,16 @@ pub fn spawn_steps(
     Ok(JobStarted { job_id, command })
 }
 
-/// Run one step, streaming its output. Returns (success, exit code).
+/// Run one step, streaming its output. Returns (success, exit code,
+/// cancelled).
 async fn run_step(
     app: &AppHandle,
     job_id: u64,
     ddev: &Path,
     step: &Step,
     log: &Arc<Mutex<VecDeque<String>>>,
-) -> (bool, Option<i32>) {
+    cancel: &tokio::sync::Notify,
+) -> (bool, Option<i32>, bool) {
     let mut cmd = process::command(ddev);
     cmd.args(&step.args)
         .stdout(std::process::Stdio::piped())
@@ -322,7 +363,7 @@ async fn run_step(
                     line,
                 },
             );
-            return (false, None);
+            return (false, None, false);
         }
     };
 
@@ -355,10 +396,20 @@ async fn run_step(
         .stderr
         .take()
         .map(|e| Box::new(e) as Box<dyn tokio::io::AsyncRead + Unpin + Send>);
-    tokio::join!(stream(out, "stdout"), stream(err, "stderr"));
-    match child.wait().await {
-        Ok(s) => (s.success(), s.code()),
-        Err(_) => (false, None),
+    let finished = async {
+        tokio::join!(stream(out, "stdout"), stream(err, "stderr"));
+    };
+    tokio::select! {
+        _ = finished => match child.wait().await {
+            Ok(s) => (s.success(), s.code(), false),
+            Err(_) => (false, None, false),
+        },
+        _ = cancel.notified() => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            log::info!("job {job_id} cancelled");
+            (false, None, true)
+        }
     }
 }
 

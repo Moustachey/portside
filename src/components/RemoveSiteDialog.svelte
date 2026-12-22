@@ -3,14 +3,42 @@
   import { api, errorMessage, type Project } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
 
-  let { project, onClose, onError }: { project: Project; onClose: () => void; onError: (msg: string) => void } =
-    $props();
+  let {
+    project,
+    onClose,
+    onError,
+    onRemoved,
+  }: { project: Project; onClose: () => void; onError: (msg: string) => void; onRemoved?: () => void } = $props();
 
   let dialog: HTMLDialogElement;
   let keepBackup = $state(true);
   let busy = $state(false);
+  // In the dev sandbox, a site Portside didn't create is someone's real
+  // site: it can only be taken off the list.
+  let listOnly = $state(false);
 
-  onMount(() => dialog.showModal());
+  onMount(async () => {
+    dialog.showModal();
+    try {
+      const [info, created] = await Promise.all([api.appInfo(), api.createdSites()]);
+      listOnly = info.sandbox && !created.includes(project.name);
+    } catch {
+      listOnly = true;
+    }
+  });
+
+  async function unlist() {
+    busy = true;
+    try {
+      await api.unlistSite(project.name);
+      dialog.close();
+      onRemoved?.();
+    } catch (e) {
+      onError(errorMessage(e));
+    } finally {
+      busy = false;
+    }
+  }
 
   async function remove() {
     busy = true;
@@ -28,6 +56,16 @@
 
 <dialog bind:this={dialog} onclose={onClose} aria-labelledby="remove-title" aria-describedby="remove-desc">
   <h2 id="remove-title">Remove {project.name}?</h2>
+  {#if listOnly}
+  <div id="remove-desc">
+    <p>Portside takes this site off its list. <strong>Nothing else changes</strong>: its files, settings and database stay exactly as they are.</p>
+    <p class="muted">You added this site from your own folders, so the dev sandbox won't delete it.</p>
+  </div>
+  <div class="buttons">
+    <button class="btn" onclick={() => dialog.close()}>Cancel</button>
+    <button class="btn btn-primary" onclick={unlist} disabled={busy}>{busy ? "Removing…" : "Remove from list"}</button>
+  </div>
+  {:else}
   <div id="remove-desc">
     <p>Portside stops the site and removes it from DDEV, including its database.</p>
     <p>
@@ -49,6 +87,7 @@
     <button class="btn" onclick={() => dialog.close()}>Cancel</button>
     <button class="btn btn-danger" onclick={remove} disabled={busy}>{busy ? "Removing…" : "Remove site"}</button>
   </div>
+  {/if}
 </dialog>
 
 <style>

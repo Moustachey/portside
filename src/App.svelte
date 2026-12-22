@@ -211,6 +211,7 @@
         {adminLinks}
         onPacksChanged={packsChanged}
         bind:creating={startCreating}
+        sandbox={info?.sandbox ?? false}
       />
     {:else if view === "health"}
       <Health {checks} onRecheck={() => runChecks(true)} />

@@ -28,7 +28,7 @@ for a in "$@"; do
 done
 
 say() { printf '%s\n' "$*"; }
-run() { if [ "$DRY" = 1 ]; then say "  [dry run] $*"; else "$@"; fi; }
+run() { if [ "$DRY" = 1 ]; then local IFS=" "; say "  [dry run] $*"; else "$@"; fi; }
 remove() { [ -e "$1" ] || return 0; say "  remove $1"; run rm -rf "$1"; }
 confirm() {
   [ "$YES" = 1 ] && return 0
@@ -48,7 +48,7 @@ confirm "Remove Portside and everything it created?" || { say "Nothing changed."
 say "1. Quitting Portside"
 run pkill -x portside 2>/dev/null
 
-say "2. Removing Portside's sandbox sites"
+say "2. Removing sites Portside created (in its sandbox)"
 DDEV="$DATA/bin/ddev"; [ -x "$DDEV" ] || DDEV="$(command -v ddev || true)"
 if [ ! -d "$SANDBOX" ]; then
   say "  no sandbox found, skipping"
@@ -59,12 +59,15 @@ else
   REPORTED="$(DDEV_XDG_CONFIG_HOME="$SANDBOX" "$DDEV" version -j 2>/dev/null | grep -o '"global-ddev-dir":"[^"]*"' | cut -d'"' -f4)"
   case "$REPORTED" in
     "$SANDBOX/ddev"|"$SANDBOX/ddev/"|"~${SANDBOX#"$HOME"}/ddev")
-      # Read the sandbox's own project list. Never use `ddev list` here: it
-      # also shows every running site on the computer, including yours.
-      PL="$SANDBOX/ddev/project_list.yaml"
-      NAMES="$( [ -f "$PL" ] && grep -E '^[^[:space:]#-][^:]*:[[:space:]]*$' "$PL" | sed 's/:[[:space:]]*$//' )"
-      ROOTS="$( [ -f "$PL" ] && grep -E '^[[:space:]]+approot:' "$PL" | sed 's/^[[:space:]]*approot:[[:space:]]*//' )"
-      if [ -z "$NAMES" ]; then say "  no sandbox sites"; fi
+      # Only sites Portside created itself are deleted. Sites you added from
+      # your own folders are just forgotten (the sandbox folder is removed
+      # below); their files and databases are never touched. Never use
+      # `ddev list` here: it also shows every running site on the computer.
+      CREATED="$DATA/created-sites.json"
+      NAMES="$( [ -f "$CREATED" ] && grep -o '"name": *"[^"]*"' "$CREATED" | sed 's/.*"\([^"]*\)"$/\1/' )"
+      ROOTS="$( [ -f "$CREATED" ] && grep -o '"approot": *"[^"]*"' "$CREATED" | sed 's/.*"\([^"]*\)"$/\1/' )"
+      if [ -z "$NAMES" ]; then say "  no sites created by Portside"; fi
+      OLDIFS="$IFS"; IFS=$'\n'   # one entry per line, so paths may have spaces
       for n in $NAMES; do
         say "  ddev delete $n"
         run env DDEV_XDG_CONFIG_HOME="$SANDBOX" "$DDEV" delete --omit-snapshot --yes "$n"
@@ -72,11 +75,14 @@ else
       if [ -n "$ROOTS" ]; then
         say "  site folders:"; printf '    %s\n' $ROOTS
         if [ "$DELETE_FOLDERS" = 1 ] || { [ "$YES" = 0 ] && confirm "  Delete these site folders too?"; }; then
-          for r in $ROOTS; do remove "$r"; done
+          for r in $ROOTS; do
+            case "$r" in ""|/|"$HOME"|"$HOME/") say "  skipped $r (too broad)" ;; *) remove "$r" ;; esac
+          done
         else
           say "  kept site folders"
         fi
       fi
+      IFS="$OLDIFS"
       ;;
     *)
       say "  DDEV isn't using the sandbox (needs DDEV 1.25.3+; reported: ${REPORTED:-unknown})."

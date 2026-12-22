@@ -42,6 +42,7 @@ Prerequisites: [Node.js 22+](https://nodejs.org), [Rust (stable)](https://rustup
 npm install
 npm run tauri dev      # run the app with hot reload
 npm run check          # type-check the UI
+npm test               # UI unit tests
 cd src-tauri && cargo test && cargo clippy --all-targets -- -D warnings
 npm run tauri build    # build an installer for this computer
 ```
@@ -57,6 +58,8 @@ docs/                Roadmap and release guide
 scripts/             Build helpers (icons, installer size budget)
 .github/workflows/   CI and release (signed builds + auto-update manifest)
 ```
+
+On Windows, `scripts\dev\test-windows.cmd` runs every check, builds a debug app and smoke-tests it in a local copy of the repo (results in `%USERPROFILE%\portside-test\test-results`).
 
 Releasing: see [docs/RELEASING.md](docs/RELEASING.md).
 

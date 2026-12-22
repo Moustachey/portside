@@ -266,6 +266,247 @@ impl Logins {
     }
 }
 
+/// A DDEV site found on disk by `scan`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundSite {
+    pub name: String,
+    pub approot: String,
+    /// DDEV already knows this site (it's in the site list).
+    #[serde(default)]
+    pub known: bool,
+}
+
+/// Folders never worth looking inside for sites.
+const SKIP_DIRS: &[&str] = &["node_modules", "vendor"];
+const SCAN_DEPTH: usize = 4;
+const SCAN_LIMIT: usize = 20_000;
+
+/// The site name in a `.ddev/config.yaml` (top-level `name:`), if set.
+pub fn config_name(yaml: &str) -> Option<String> {
+    yaml.lines().find_map(|l| {
+        let v = l.strip_prefix("name:")?.trim();
+        let v = v
+            .split(" #")
+            .next()
+            .unwrap_or(v)
+            .trim()
+            .trim_matches(['"', '\'']);
+        (!v.is_empty()).then(|| v.to_string())
+    })
+}
+
+/// DDEV's own fallback when config.yaml has no name: the folder name,
+/// lower case, with anything but letters, digits and dashes made a dash.
+pub fn name_from_folder(dir: &Path) -> String {
+    let raw = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    raw.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+/// Find DDEV sites in `root` and its subfolders (a few levels deep). Never
+/// looks inside a site once found, or inside dependency folders.
+pub fn scan(root: &Path) -> Vec<FoundSite> {
+    let mut out = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    let mut visited = 0;
+    while let Some((dir, depth)) = stack.pop() {
+        visited += 1;
+        if visited > SCAN_LIMIT {
+            log::warn!(
+                "site scan stopped after {SCAN_LIMIT} folders in {}",
+                root.display()
+            );
+            break;
+        }
+        let config = dir.join(".ddev").join("config.yaml");
+        if config.is_file() {
+            let yaml = std::fs::read_to_string(&config).unwrap_or_default();
+            out.push(FoundSite {
+                name: config_name(&yaml).unwrap_or_else(|| name_from_folder(&dir)),
+                approot: dir.display().to_string(),
+                known: false,
+            });
+            continue;
+        }
+        if depth >= SCAN_DEPTH {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if is_dir && !name.starts_with('.') && !SKIP_DIRS.contains(&name.as_str()) {
+                stack.push((e.path(), depth + 1));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+/// Registered sites in a DDEV `project_list.yaml`: (name, approot).
+pub fn parse_registered(yaml: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in yaml.lines() {
+        if !line.starts_with([' ', '\t', '#', '-']) && line.trim_end().ends_with(':') {
+            let name = line
+                .trim_end()
+                .trim_end_matches(':')
+                .trim_matches(['"', '\''])
+                .to_string();
+            out.push((name, String::new()));
+        } else if let Some(rest) = line.trim_start().strip_prefix("approot:") {
+            if let Some(last) = out.last_mut() {
+                last.1 = rest.trim().trim_matches(['"', '\'']).to_string();
+            }
+        }
+    }
+    out
+}
+
+/// Names added, and names skipped with the reason.
+pub type Registered = (Vec<String>, Vec<(String, String)>);
+
+/// Add sites to a DDEV `project_list.yaml` without starting or changing
+/// them (DDEV's own commands would rewrite each site's config.yaml).
+/// Returns (added names, skipped names with a reason).
+pub fn register(list_path: &Path, sites: &[FoundSite]) -> AppResult<Registered> {
+    let mut yaml = std::fs::read_to_string(list_path).unwrap_or_default();
+    if yaml.trim() == "{}" {
+        yaml.clear();
+    }
+    let existing = parse_registered(&yaml);
+    let same =
+        |a: &str, b: &str| a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\']);
+    let mut added = Vec::new();
+    let mut skipped = Vec::new();
+    for site in sites {
+        if crate::ddev::validate_project_name(&site.name).is_err() {
+            skipped.push((site.name.clone(), "its name isn't one DDEV accepts".into()));
+        } else if let Some((_, root)) = existing.iter().find(|(n, _)| n == &site.name) {
+            if same(root, &site.approot) {
+                skipped.push((site.name.clone(), "it's already in the list".into()));
+            } else {
+                skipped.push((
+                    site.name.clone(),
+                    format!("another site called \"{}\" is at {root}", site.name),
+                ));
+            }
+        } else if added.contains(&site.name) {
+            skipped.push((site.name.clone(), "two folders use this name".into()));
+        } else {
+            if !yaml.is_empty() && !yaml.ends_with('\n') {
+                yaml.push('\n');
+            }
+            yaml.push_str(&format!(
+                "{}:\n    approot: '{}'\n",
+                site.name,
+                site.approot.replace('\'', "''")
+            ));
+            added.push(site.name.clone());
+        }
+    }
+    if !added.is_empty() {
+        if let Some(dir) = list_path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = list_path.with_extension("yaml.portside-tmp");
+        std::fs::write(&tmp, &yaml)?;
+        std::fs::rename(&tmp, list_path)?;
+    }
+    Ok((added, skipped))
+}
+
+/// Take a site off a DDEV `project_list.yaml` (its files, settings and
+/// database are left alone). Returns true if it was there.
+pub fn unregister(list_path: &Path, name: &str) -> AppResult<bool> {
+    let yaml = std::fs::read_to_string(list_path).unwrap_or_default();
+    let mut out = String::new();
+    let mut skipping = false;
+    let mut found = false;
+    for line in yaml.lines() {
+        let top = !line.starts_with([' ', '\t']) && !line.trim().is_empty();
+        if top {
+            let key = line
+                .trim_end()
+                .trim_end_matches(':')
+                .trim_matches(['"', '\'']);
+            skipping = key == name && line.trim_end().ends_with(':');
+            found |= skipping;
+        }
+        if !skipping {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    if found {
+        let tmp = list_path.with_extension("yaml.portside-tmp");
+        std::fs::write(&tmp, out)?;
+        std::fs::rename(&tmp, list_path)?;
+    }
+    Ok(found)
+}
+
+/// Sites Portside created itself (so it may delete them), kept in its own
+/// data folder. Sites added from disk are never in here.
+pub struct CreatedSites {
+    path: PathBuf,
+}
+
+impl CreatedSites {
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            path: data_dir.join("created-sites.json"),
+        }
+    }
+
+    pub fn all(&self) -> Vec<FoundSite> {
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.all().iter().any(|s| s.name == name)
+    }
+
+    pub fn add(&self, name: &str, approot: &Path) -> AppResult<()> {
+        let mut all = self.all();
+        all.retain(|s| s.name != name);
+        all.push(FoundSite {
+            name: name.into(),
+            approot: approot.display().to_string(),
+            known: true,
+        });
+        if let Some(d) = self.path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(&self.path, serde_json::to_string_pretty(&all)?)?;
+        Ok(())
+    }
+}
+
+/// Folders that must never be set up as a single site.
+pub fn too_broad(dir: &Path) -> bool {
+    let home =
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    dir.parent().is_none() || home.as_deref() == Some(dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,6 +666,116 @@ mod tests {
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].args, vec!["start", "-y"]);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn scan_finds_sites_in_subfolders() {
+        let root = tmp("scan");
+        for (path, cfg) in [
+            ("Personal/blog.local", "name: blog\ntype: php\n"),
+            ("Clients/acme/site", "type: php\n"),
+            ("Clients/acme/site/inner", "name: nested\n"),
+            ("deep/a/b/c/d/too-deep", "name: hidden\n"),
+            ("node_modules/pkg", "name: dep\n"),
+        ] {
+            std::fs::create_dir_all(root.join(path).join(".ddev")).unwrap();
+            std::fs::write(root.join(path).join(".ddev/config.yaml"), cfg).unwrap();
+        }
+        let names: Vec<String> = scan(&root).into_iter().map(|s| s.name).collect();
+        assert_eq!(
+            names,
+            vec!["blog", "site"],
+            "nested, too deep and dependency folders skipped"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn config_names() {
+        assert_eq!(config_name("name: blog\ntype: php"), Some("blog".into()));
+        assert_eq!(config_name("name: \"x-1\" # comment"), Some("x-1".into()));
+        assert_eq!(config_name("type: php"), None);
+        assert_eq!(
+            name_from_folder(Path::new("/s/My Site.local")),
+            "my-site-local"
+        );
+    }
+
+    #[test]
+    fn register_appends_without_touching_others() {
+        let d = tmp("register");
+        std::fs::create_dir_all(&d).unwrap();
+        let list = d.join("project_list.yaml");
+        std::fs::write(&list, "mine:\n    approot: /home/me/mine\n").unwrap();
+        let sites = vec![
+            FoundSite {
+                name: "blog".into(),
+                approot: "/s/it's here".into(),
+                known: false,
+            },
+            FoundSite {
+                name: "mine".into(),
+                approot: "/home/me/mine".into(),
+                known: false,
+            },
+            FoundSite {
+                name: "mine".into(),
+                approot: "/other".into(),
+                known: false,
+            },
+            FoundSite {
+                name: "-bad".into(),
+                approot: "/x".into(),
+                known: false,
+            },
+        ];
+        let (added, skipped) = register(&list, &sites).unwrap();
+        assert_eq!(added, vec!["blog"]);
+        assert_eq!(skipped.len(), 3);
+        let text = std::fs::read_to_string(&list).unwrap();
+        assert!(text.starts_with("mine:\n    approot: /home/me/mine\n"));
+        let reg = parse_registered(&text);
+        assert_eq!(reg[1], ("blog".to_string(), "/s/it''s here".to_string()));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn unregister_removes_only_that_site() {
+        let d = tmp("unregister");
+        std::fs::create_dir_all(&d).unwrap();
+        let list = d.join("project_list.yaml");
+        std::fs::write(
+            &list,
+            "a:\n    approot: /a\nb:\n    approot: /b\n    extra: 1\nc:\n    approot: /c\n",
+        )
+        .unwrap();
+        assert!(unregister(&list, "b").unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&list).unwrap(),
+            "a:\n    approot: /a\nc:\n    approot: /c\n"
+        );
+        assert!(!unregister(&list, "zzz").unwrap());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn created_sites_store() {
+        let d = tmp("created");
+        let store = CreatedSites::new(&d);
+        assert!(!store.contains("blog"));
+        store.add("blog", Path::new("/s/blog")).unwrap();
+        store.add("blog", Path::new("/s/blog")).unwrap();
+        assert!(store.contains("blog"));
+        assert_eq!(store.all().len(), 1);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn broad_folders_refused() {
+        let home = std::env::var("HOME").unwrap();
+        assert!(too_broad(Path::new(&home)));
+        assert!(too_broad(Path::new("/")));
+        assert!(!too_broad(&Path::new(&home).join("Sites/one")));
     }
 
     #[test]

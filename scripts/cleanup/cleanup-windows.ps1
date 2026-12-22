@@ -47,7 +47,7 @@ if (-not (Confirm "Remove Portside and everything it created?")) { Say "Nothing 
 Say "1. Quitting Portside"
 if (-not $DryRun) { Get-Process -Name "portside" -ErrorAction SilentlyContinue | Stop-Process -Force }
 
-Say "2. Removing Portside's sandbox sites"
+Say "2. Removing sites Portside created (in its sandbox)"
 $Ddev = Join-Path $Local "bin\ddev.exe"
 if (-not (Test-Path $Ddev)) { $Ddev = (Get-Command ddev -ErrorAction SilentlyContinue).Source }
 if (-not (Test-Path $Sandbox)) {
@@ -65,18 +65,16 @@ if (-not (Test-Path $Sandbox)) {
   $norm = { param($p) if ($p) { $p.Replace('/', '\').TrimEnd('\').ToLower() } }
   # Safety: only continue if DDEV really uses the sandbox, never your ~\.ddev.
   if ((& $norm $reported) -eq (& $norm $expected)) {
-    # Read the sandbox's own project list. Never use `ddev list` here: it
-    # also shows every running site on the computer, including yours.
+    # Only sites Portside created itself are deleted. Sites you added from
+    # your own folders are just forgotten (the sandbox folder is removed
+    # below); their files and databases are never touched. Never use
+    # `ddev list` here: it also shows every running site on the computer.
     $sites = @()
-    $pl = Join-Path $expected "project_list.yaml"
-    if (Test-Path $pl) {
-      $current = $null
-      foreach ($line in Get-Content $pl) {
-        if ($line -match '^([^\s#-][^:]*):\s*$') { $current = [pscustomobject]@{ name = $Matches[1]; approot = $null }; $sites += $current }
-        elseif ($current -and $line -match '^\s+approot:\s*(.+)$') { $current.approot = $Matches[1].Trim() }
-      }
+    $createdFile = Join-Path $Roaming "created-sites.json"
+    if (Test-Path $createdFile) {
+      try { $sites = @(Get-Content $createdFile -Raw | ConvertFrom-Json) } catch {}
     }
-    if (-not $sites) { Say "  no sandbox sites" }
+    if (-not $sites) { Say "  no sites created by Portside" }
     foreach ($s in $sites) {
       Say "  ddev delete $($s.name)"
       if (-not $DryRun) { & $Ddev delete --omit-snapshot --yes $s.name }

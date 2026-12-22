@@ -7,7 +7,7 @@ export interface Job {
   title: string;
   command: string;
   lines: { stream: "stdout" | "stderr"; line: string }[];
-  status: "running" | "succeeded" | "failed";
+  status: "running" | "succeeded" | "failed" | "cancelled";
   project?: string;
   /** What was run, so the job can be retried. */
   action?: Action;
@@ -59,10 +59,10 @@ class JobStore {
       job.lines.push({ stream: e.payload.stream, line: e.payload.line });
       if (job.lines.length > MAX_LINES) job.lines.splice(0, job.lines.length - MAX_LINES);
     });
-    await listen<{ jobId: number; success: boolean; explanation: Explanation | null }>("job://finished", (e) => {
+    await listen<{ jobId: number; success: boolean; cancelled: boolean; explanation: Explanation | null }>("job://finished", (e) => {
       const job = this.jobs.find((j) => j.id === e.payload.jobId);
       if (!job) return;
-      job.status = e.payload.success ? "succeeded" : "failed";
+      job.status = e.payload.cancelled ? "cancelled" : e.payload.success ? "succeeded" : "failed";
       job.explanation = e.payload.explanation ?? undefined;
       for (const cb of this.onFinished) cb(job);
     });

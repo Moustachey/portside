@@ -1,6 +1,7 @@
 <script lang="ts">
   import { jobs } from "../lib/jobs.svelte";
   import { fixer } from "../lib/fixes.svelte";
+  import { api } from "../lib/api";
   import type { FixId } from "../lib/api";
   import CopyCommand from "./CopyCommand.svelte";
 
@@ -28,13 +29,24 @@
     <h2 class="visually-hidden">Recent activity</h2>
     {#each visible as job (job.id)}
       <div class="job card">
+        <div class="head">
         <button class="summary" onclick={() => (expanded = expanded === job.id ? null : job.id)} aria-expanded={expanded === job.id}>
           <span class="state {job.status}" aria-live="polite">
-            {job.status === "running" ? "Working…" : job.status === "succeeded" ? "Done" : "Failed"}
+            {job.status === "running"
+              ? "Working…"
+              : job.status === "succeeded"
+                ? "Done"
+                : job.status === "cancelled"
+                  ? "Cancelled"
+                  : "Failed"}
           </span>
           <span class="name">{job.title}</span>
           <span class="muted">{expanded === job.id ? "Hide details" : "Show details"}</span>
         </button>
+        {#if job.status === "running"}
+          <button class="btn cancel" onclick={() => api.cancelJob(job.id)}>Cancel</button>
+        {/if}
+        </div>
         {#if job.status === "failed" && job.explanation}
           <div class="why" role="alert">
             <strong>{job.explanation.title}</strong>
@@ -89,6 +101,20 @@
   .state {
     font-size: var(--ps-font-size-sm);
     font-weight: 600;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+  }
+  .head .summary {
+    flex: 1;
+  }
+  .cancel {
+    margin-right: var(--ps-space-3);
+    padding: 2px 10px;
+  }
+  .state.cancelled {
+    color: var(--ps-text-muted);
   }
   .state.succeeded {
     color: var(--ps-running);
