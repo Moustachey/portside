@@ -1,7 +1,7 @@
 //! Desktop integration: menu bar / tray icon, Dock / taskbar visibility,
 //! and window show/hide behaviour.
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -11,6 +11,80 @@ pub const TRAY_ID: &str = "portside-tray";
 pub const MAIN_WINDOW: &str = "main";
 /// Emitted when a tray menu item asks the UI/backend to run an action.
 pub const EVENT_TRAY_ACTION: &str = "tray://action";
+/// Emitted for a site's tray item: {"action": "open"|"start"|"stop", "name": ...}.
+pub const EVENT_TRAY_SITE: &str = "tray://site";
+/// Sites listed in the tray menu at most.
+const TRAY_SITES: usize = 20;
+
+/// A site as the tray menu shows it.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct TraySite {
+    pub name: String,
+    pub running: bool,
+}
+
+fn tray_menu<R: Runtime>(app: &AppHandle<R>, sites: &[TraySite]) -> tauri::Result<Menu<R>> {
+    let open = MenuItem::with_id(app, "open", "Open Portside", true, None::<&str>)?;
+    let start_all = MenuItem::with_id(app, "start-all", "Start all sites", true, None::<&str>)?;
+    let stop_all = MenuItem::with_id(app, "stop-all", "Stop all sites", true, None::<&str>)?;
+    let poweroff = MenuItem::with_id(app, "poweroff", "Power off DDEV", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Portside", true, None::<&str>)?;
+    let mut site_menus = Vec::new();
+    for site in sites.iter().take(TRAY_SITES) {
+        let state = if site.running { "Stop" } else { "Start" };
+        let toggle = MenuItem::with_id(
+            app,
+            format!("site-{}:{}", state.to_lowercase(), site.name),
+            state,
+            true,
+            None::<&str>,
+        )?;
+        let open_site = MenuItem::with_id(
+            app,
+            format!("site-open:{}", site.name),
+            "Open site",
+            site.running,
+            None::<&str>,
+        )?;
+        let label = if site.running {
+            format!("● {}", site.name)
+        } else {
+            site.name.clone()
+        };
+        site_menus.push(Submenu::with_items(
+            app,
+            label,
+            true,
+            &[&open_site, &toggle],
+        )?);
+    }
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let sep3 = PredefinedMenuItem::separator(app)?;
+    let mut items: Vec<&dyn IsMenuItem<R>> = vec![&open, &sep1];
+    for m in &site_menus {
+        items.push(m);
+    }
+    if !site_menus.is_empty() {
+        items.push(&sep3);
+    }
+    items.extend([
+        &start_all as &dyn IsMenuItem<R>,
+        &stop_all,
+        &poweroff,
+        &sep2,
+        &quit,
+    ]);
+    Menu::with_items(app, &items)
+}
+
+/// Rebuild the tray menu with the current sites (pinned ones first).
+pub fn set_tray_sites<R: Runtime>(app: &AppHandle<R>, sites: &[TraySite]) -> tauri::Result<()> {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        tray.set_menu(Some(tray_menu(app, sites)?))?;
+    }
+    Ok(())
+}
 
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(win) = app.get_webview_window(MAIN_WINDOW) {
@@ -21,17 +95,7 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<TrayIcon<R>> {
-    let open = MenuItem::with_id(app, "open", "Open Portside", true, None::<&str>)?;
-    let start_all = MenuItem::with_id(app, "start-all", "Start all sites", true, None::<&str>)?;
-    let stop_all = MenuItem::with_id(app, "stop-all", "Stop all sites", true, None::<&str>)?;
-    let poweroff = MenuItem::with_id(app, "poweroff", "Power off DDEV", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit Portside", true, None::<&str>)?;
-    let sep1 = PredefinedMenuItem::separator(app)?;
-    let sep2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(
-        app,
-        &[&open, &sep1, &start_all, &stop_all, &poweroff, &sep2, &quit],
-    )?;
+    let menu = tray_menu(app, &[])?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Portside")
@@ -44,6 +108,16 @@ pub fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<TrayIcon<R>> 
             "quit" => app.exit(0),
             action @ ("start-all" | "stop-all" | "poweroff") => {
                 let _ = app.emit(EVENT_TRAY_ACTION, action.to_string());
+            }
+            id if id.starts_with("site-") => {
+                if let Some((action, name)) = id.trim_start_matches("site-").split_once(':') {
+                    if crate::ddev::validate_project_name(name).is_ok() {
+                        let _ = app.emit(
+                            EVENT_TRAY_SITE,
+                            serde_json::json!({ "action": action, "name": name }),
+                        );
+                    }
+                }
             }
             _ => {}
         })

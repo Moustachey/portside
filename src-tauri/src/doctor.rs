@@ -204,6 +204,27 @@ async fn check_ddev(bin: Option<PathBuf>) -> Check {
             } else {
                 ""
             };
+            // A newer DDEV: Portside updates its own copy; a DDEV installed
+            // another way is only mentioned.
+            if let Some(newest) = crate::installer::newest_version().await {
+                if crate::installer::is_newer(&newest, &version) {
+                    if paths::has_managed_ddev() {
+                        return Check::new(
+                            "ddev",
+                            title,
+                            Level::Warning,
+                            format!("DDEV {newest} is out (you have {version}). Your sites and settings stay as they are.{sandbox}"),
+                        )
+                        .with_fix(FixId::InstallDdev, "Update DDEV");
+                    }
+                    return Check::new(
+                        "ddev",
+                        title,
+                        Level::Ok,
+                        format!("DDEV {version} is ready. {newest} is out: update it the way you installed it.{sandbox}"),
+                    );
+                }
+            }
             Check::new(
                 "ddev",
                 title,

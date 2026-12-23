@@ -64,6 +64,9 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Back up a site to a folder (files and database), ready for "From a backup"
 - [x] Run a quick action on several sites at once
 - [x] Notes on sites (searchable) and the Git branch on each site card
+- [x] Pin sites to the top of the list and the tray menu; start, stop and open sites from the tray
+- [x] Optional automatic backups of running sites to a folder, keeping the newest few
+- [x] Health tells you when a newer DDEV is out, and updates the copy Portside installed
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next

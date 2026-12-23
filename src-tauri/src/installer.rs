@@ -121,6 +121,61 @@ async fn latest_version(http: &reqwest::Client) -> String {
         .unwrap_or_else(|| FALLBACK_VERSION.to_string())
 }
 
+/// The newest DDEV release (for example "v1.25.6"), asked of GitHub at most
+/// twice a day. None when offline.
+pub async fn newest_version() -> Option<String> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+    if let Ok(c) = CACHE.lock() {
+        if let Some((at, v)) = c.as_ref() {
+            if at.elapsed() < Duration::from_secs(12 * 3600) {
+                return Some(v.clone());
+            }
+        }
+    }
+    #[derive(serde::Deserialize)]
+    struct Release {
+        tag_name: String,
+    }
+    let http = client().ok()?;
+    let tag = http
+        .get(LATEST_API)
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json::<Release>()
+        .await
+        .ok()?
+        .tag_name;
+    if !valid_tag(&tag) {
+        return None;
+    }
+    if let Ok(mut c) = CACHE.lock() {
+        *c = Some((Instant::now(), tag.clone()));
+    }
+    Some(tag)
+}
+
+/// True when `newest` is a later version than `current` ("v1.25.6" or
+/// "1.25.6"; pre-release suffixes are ignored).
+pub fn is_newer(newest: &str, current: &str) -> bool {
+    let parts = |v: &str| -> Vec<u32> {
+        v.trim_start_matches('v')
+            .split(['-', '+'])
+            .next()
+            .unwrap_or("")
+            .split('.')
+            .map(|p| p.parse().unwrap_or(0))
+            .collect()
+    };
+    let (a, b) = (parts(newest), parts(current));
+    a.iter().any(|x| *x > 0) && a > b
+}
+
 /// Fetch a small text file (checksums, release lists).
 pub async fn get_text(http: &reqwest::Client, url: &str) -> AppResult<String> {
     http.get(url)
@@ -375,5 +430,17 @@ mod tests {
 
         assert!(unpack(b"not a tarball", false, &dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod newer_tests {
+    #[test]
+    fn versions_compare() {
+        assert!(super::is_newer("v1.25.7", "v1.25.6"));
+        assert!(super::is_newer("v1.26.0", "1.25.10"));
+        assert!(!super::is_newer("v1.25.6", "v1.25.6"));
+        assert!(!super::is_newer("v1.25.5", "v1.25.6-rc1"));
+        assert!(!super::is_newer("junk", "v1.25.6"));
     }
 }

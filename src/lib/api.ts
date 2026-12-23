@@ -40,6 +40,12 @@ export interface Settings {
   keepAutoSnapshots: number;
   /** Take a database snapshot when stopping a site. */
   snapshotOnStop: boolean;
+  /** Sites shown first in the list and the tray menu. */
+  pinnedSites: string[];
+  /** Folder for automatic backups of running sites; null is off. */
+  autoBackupFolder: string | null;
+  autoBackupDays: number;
+  autoBackupKeep: number;
 }
 
 export interface DiskUse {
@@ -580,6 +586,8 @@ export const api = {
   setSiteNote: (name: string, note: string) => invoke<void>("set_site_note", { name, note }),
   backupSite: (name: string, folder: string, stamp: string) =>
     invoke<{ job: JobStarted; files: string; database: string }>("backup_site", { name, folder, stamp }),
+  autoBackupNow: () => invoke<number>("auto_backup_now"),
+  setTraySites: (sites: { name: string; running: boolean }[]) => invoke<void>("set_tray_sites", { sites }),
   siteActionRun: (name: string, action: string) => invoke<JobStarted>("site_action_run", { name, action }),
   libraryList: () => invoke<LibraryItem[]>("library_list"),
   libraryAdd: (paths: string[]) => invoke<LibraryItem[]>("library_add", { paths }),

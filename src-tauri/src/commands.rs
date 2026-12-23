@@ -3347,6 +3347,53 @@ pub fn set_site_note(app: AppHandle, name: String, note: String) -> AppResult<()
     sites::SiteNotes::new(&app.path().app_data_dir()?).set(&name, &note)
 }
 
+/// A site backup's files archive (made now) and the steps that save its
+/// database (none when the site has no database).
+pub struct BackupPlan {
+    pub files: PathBuf,
+    pub database: Option<PathBuf>,
+    pub steps: Vec<ddev::Step>,
+}
+
+pub async fn plan_backup(
+    bin: &std::path::Path,
+    name: &str,
+    src: &std::path::Path,
+    out_dir: &std::path::Path,
+    stamp: &str,
+) -> AppResult<BackupPlan> {
+    if out_dir.starts_with(src) {
+        return Err(AppError::InvalidSettings(
+            "Pick a folder outside the site.".into(),
+        ));
+    }
+    let files = out_dir.join(format!("{name}-{stamp}-files.tar.gz"));
+    let (from, to) = (src.to_path_buf(), files.clone());
+    let count =
+        tauri::async_runtime::spawn_blocking(move || crate::backup::archive_site(&from, &to))
+            .await
+            .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+    log::info!("{name}: backup to {} ({count} files)", out_dir.display());
+    let yaml = std::fs::read_to_string(src.join(".ddev").join("config.yaml")).unwrap_or_default();
+    if !sites::uses_database(&yaml) {
+        return Ok(BackupPlan {
+            files,
+            database: None,
+            steps: Vec::new(),
+        });
+    }
+    let db = out_dir.join(format!("{name}-{stamp}-database.sql.gz"));
+    let inside = ddev_path(bin, &db.to_string_lossy())?;
+    Ok(BackupPlan {
+        files,
+        database: Some(db),
+        steps: vec![
+            ddev::Step::new(&["start", "-y"]).in_dir(src),
+            ddev::Step::new(&["export-db", &format!("--file={inside}")]).in_dir(src),
+        ],
+    })
+}
+
 /// Back up a site to a folder: its files as a .tar.gz now, its database
 /// as a .sql.gz in the job that follows. Both can be used with "From a
 /// backup". The site itself isn't changed.
@@ -3366,44 +3413,23 @@ pub async fn backup_site(
     }
     let bin = ddev_binary(&state)?;
     let (project, src) = site_folder(&bin, &name).await?;
-    if out_dir.starts_with(&src) {
-        return Err(AppError::InvalidSettings(
-            "Pick a folder outside the site.".into(),
-        ));
-    }
     // The person's local time from the app, or UTC.
     let stamp = stamp
-        .filter(|s| {
-            s.len() == 13
-                && s.chars()
-                    .enumerate()
-                    .all(|(i, c)| if i == 8 { c == '-' } else { c.is_ascii_digit() })
-        })
+        .filter(|s| crate::autobackup::valid_stamp(s))
         .unwrap_or_else(|| crate::dbtools::date_stamp(crate::dbtools::now_secs()));
-    let files = out_dir.join(format!("{name}-{stamp}-files.tar.gz"));
-    let (from, to) = (src.clone(), files.clone());
-    let count =
-        tauri::async_runtime::spawn_blocking(move || crate::backup::archive_site(&from, &to))
-            .await
-            .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
-    let yaml = std::fs::read_to_string(src.join(".ddev").join("config.yaml")).unwrap_or_default();
-    let mut database = String::new();
-    let steps = if sites::uses_database(&yaml) {
-        let db = out_dir.join(format!("{name}-{stamp}-database.sql.gz"));
-        database = db.display().to_string();
-        let inside = ddev_path(&bin, &database)?;
-        vec![
-            ddev::Step::new(&["start", "-y"]).in_dir(&src),
-            ddev::Step::new(&["export-db", &format!("--file={inside}")]).in_dir(&src),
-        ]
-    } else {
+    let plan = plan_backup(&bin, &name, &src, &out_dir, &stamp).await?;
+    let steps = if plan.steps.is_empty() {
         vec![ddev::Step::new(&["describe", &project.name]).in_dir(&src)]
+    } else {
+        plan.steps
     };
-    log::info!("{name}: backup to {} ({count} files)", out_dir.display());
     Ok(BackupStarted {
         job: start_job(&app, bin, steps)?,
-        files: files.display().to_string(),
-        database,
+        files: plan.files.display().to_string(),
+        database: plan
+            .database
+            .map(|d| d.display().to_string())
+            .unwrap_or_default(),
     })
 }
 
@@ -3413,4 +3439,22 @@ pub struct BackupStarted {
     job: JobStarted,
     files: String,
     database: String,
+}
+
+/// Show the sites in the tray menu (the UI sends them, pinned first).
+#[tauri::command]
+pub fn set_tray_sites(app: AppHandle, sites: Vec<crate::shell::TraySite>) -> AppResult<()> {
+    let sites: Vec<_> = sites
+        .into_iter()
+        .filter(|s| ddev::validate_project_name(&s.name).is_ok())
+        .collect();
+    crate::shell::set_tray_sites(&app, &sites)?;
+    Ok(())
+}
+
+/// Back up every running site to the automatic backups folder now.
+/// Returns how many sites were backed up.
+#[tauri::command]
+pub async fn auto_backup_now(app: AppHandle) -> AppResult<usize> {
+    Ok(crate::autobackup::run_once(&app, true).await)
 }

@@ -24,6 +24,8 @@
     creating = $bindable(false),
     adding = $bindable(false),
     sandbox = false,
+    pinned = [],
+    onTogglePin,
   }: {
     projects: Project[];
     engine: EngineStatus | null;
@@ -38,6 +40,8 @@
     creating?: boolean;
     adding?: boolean;
     sandbox?: boolean;
+    pinned?: string[];
+    onTogglePin?: (name: string) => void;
   } = $props();
 
   let newLogin = $state<{ site: string; login: SiteLogin } | null>(null);
@@ -101,7 +105,12 @@
         const q = filter.trim().toLowerCase();
         return !q || p.name.toLowerCase().includes(q) || (notes[p.name] ?? "").toLowerCase().includes(q);
       })
-      .sort((a, b) => Number(b.status === "running") - Number(a.status === "running") || a.name.localeCompare(b.name)),
+      .sort(
+        (a, b) =>
+          Number(pinned.includes(b.name)) - Number(pinned.includes(a.name)) ||
+          Number(b.status === "running") - Number(a.status === "running") ||
+          a.name.localeCompare(b.name),
+      ),
   );
   // Only "DDEV not found" offers to install it; other errors are shown as they are.
   const ddevMissing = $derived(!!problem && problem.includes("Portside can't find it"));
@@ -222,6 +231,8 @@
             note={notes[project.name] ?? ""}
             branch={branches[project.name]}
             onNoteChanged={loadExtras}
+            pinned={pinned.includes(project.name)}
+            onTogglePin={() => onTogglePin?.(project.name)}
           />
         {/each}
       </div>
@@ -247,6 +258,8 @@
           note={notes[project.name] ?? ""}
           branch={branches[project.name]}
           onNoteChanged={loadExtras}
+          pinned={pinned.includes(project.name)}
+          onTogglePin={() => onTogglePin?.(project.name)}
         />
       {/each}
     </div>

@@ -123,6 +123,24 @@
     openUrl(url).catch((e) => (message = { kind: "error", text: errorMessage(e) }));
   }
 
+  let backingUp = $state(false);
+  async function chooseBackupFolder() {
+    const folder = await open({ directory: true, multiple: false, title: "Folder for automatic backups" });
+    if (typeof folder === "string") update({ autoBackupFolder: folder });
+  }
+  async function backupNow() {
+    backingUp = true;
+    message = null;
+    try {
+      const n = await api.autoBackupNow();
+      message = { kind: "ok", text: n ? `Backed up ${n} ${n === 1 ? "site" : "sites"}.` : "No running sites to back up." };
+    } catch (e) {
+      message = { kind: "error", text: errorMessage(e) };
+    } finally {
+      backingUp = false;
+    }
+  }
+
   async function update(patch: Partial<Settings>, input?: HTMLInputElement) {
     message = null;
     try {
@@ -305,6 +323,40 @@
       <input type="checkbox" checked={settings.snapshotOnStop} onchange={(e) => update({ snapshotOnStop: e.currentTarget.checked })} />
       <span>Take a snapshot when I stop a site <span class="muted">(stopping takes a little longer)</span></span>
     </label>
+  </section>
+
+  <section class="card pad">
+    <h2>Automatic backups</h2>
+    <p class="hint muted">
+      Off unless you choose a folder. Every few days, Portside saves each running site's files and database there (stopped
+      sites are left alone), and removes older automatic backups. Use them with New site, From a backup.
+    </p>
+    <div class="row">
+      <span class="mono selectable path">{settings.autoBackupFolder || "No folder chosen"}</span>
+      <button class="btn" onclick={chooseBackupFolder}>Choose…</button>
+      {#if settings.autoBackupFolder}
+        <button class="btn btn-ghost" onclick={() => update({ autoBackupFolder: null })}>Turn off</button>
+      {/if}
+    </div>
+    {#if settings.autoBackupFolder}
+      <div class="pair">
+        <label class="field">
+          <span class="muted">Back up each site every</span>
+          <select value={String(settings.autoBackupDays)} onchange={(e) => update({ autoBackupDays: Number(e.currentTarget.value) })}>
+            {#each [1, 2, 3, 7, 14, 30] as n (n)}<option value={String(n)}>{n === 1 ? "day" : `${n} days`}</option>{/each}
+          </select>
+        </label>
+        <label class="field">
+          <span class="muted">Keep</span>
+          <select value={String(settings.autoBackupKeep)} onchange={(e) => update({ autoBackupKeep: Number(e.currentTarget.value) })}>
+            {#each [1, 2, 4, 8, 12, 24] as n (n)}<option value={String(n)}>The newest {n}</option>{/each}
+          </select>
+        </label>
+      </div>
+      <p class="row">
+        <button class="btn" onclick={backupNow} disabled={backingUp}>{backingUp ? "Backing up…" : "Back up running sites now"}</button>
+      </p>
+    {/if}
   </section>
 
   <section class="card pad">
@@ -644,6 +696,11 @@
     border-radius: var(--ps-radius-sm);
     background: var(--ps-surface);
     color: var(--ps-text);
+  }
+  .path {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .row {
     display: flex;

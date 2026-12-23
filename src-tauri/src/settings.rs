@@ -93,6 +93,14 @@ pub struct Settings {
     pub keep_auto_snapshots: u32,
     /// Take a database snapshot when stopping a site (off by default).
     pub snapshot_on_stop: bool,
+    /// Sites shown first in the list and the tray menu.
+    pub pinned_sites: Vec<String>,
+    /// Folder for automatic backups of running sites. Empty means off.
+    pub auto_backup_folder: Option<String>,
+    /// Days between automatic backups of each site (1 to 30).
+    pub auto_backup_days: u32,
+    /// Automatic backups kept per site in that folder (1 to 50).
+    pub auto_backup_keep: u32,
 }
 
 /// Accent colours Portside ships (see tokens.css).
@@ -124,6 +132,10 @@ impl Default for Settings {
             custom_css: String::new(),
             keep_auto_snapshots: 0,
             snapshot_on_stop: false,
+            pinned_sites: Vec::new(),
+            auto_backup_folder: None,
+            auto_backup_days: 7,
+            auto_backup_keep: 4,
         }
     }
 }
@@ -144,6 +156,21 @@ impl Settings {
         if self.custom_css.len() > 50_000 {
             return Err(AppError::InvalidSettings(
                 "Custom CSS is limited to 50,000 characters.".into(),
+            ));
+        }
+        if !(1..=30).contains(&self.auto_backup_days) || !(1..=50).contains(&self.auto_backup_keep)
+        {
+            return Err(AppError::InvalidSettings(
+                "Back up every 1 to 30 days, and keep 1 to 50 backups.".into(),
+            ));
+        }
+        if self
+            .pinned_sites
+            .iter()
+            .any(|s| crate::ddev::validate_project_name(s).is_err())
+        {
+            return Err(AppError::InvalidSettings(
+                "A pinned site name isn't valid.".into(),
             ));
         }
         if self.keep_auto_snapshots > 100 {

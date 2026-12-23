@@ -31,6 +31,8 @@
     note = "",
     branch = undefined,
     onNoteChanged,
+    pinned = false,
+    onTogglePin,
   }: {
     project: Project;
     onError: (msg: string) => void;
@@ -42,6 +44,8 @@
     /** Checked-out Git branch; undefined when the folder isn't a repository. */
     branch?: string;
     onNoteChanged?: () => void;
+    pinned?: boolean;
+    onTogglePin?: () => void;
   } = $props();
 
   let editingNote = $state(false);
@@ -223,6 +227,15 @@
 <article class="card site" aria-label="Site {project.name}">
   <header>
     <div class="title">
+      {#if onTogglePin}
+        <button
+          class={{ pin: true, on: pinned }}
+          onclick={onTogglePin}
+          aria-pressed={pinned}
+          title={pinned ? "Unpin (stop showing first)" : "Pin to show first"}
+          aria-label={pinned ? `Unpin ${project.name}` : `Pin ${project.name}`}>{pinned ? "★" : "☆"}</button
+        >
+      {/if}
       <h3>{project.name}</h3>
       <StatusBadge status={busy ? "working" : project.status} />
     </div>
@@ -460,6 +473,18 @@
   }
   footer {
     margin-top: var(--ps-space-1);
+  }
+  .pin {
+    border: 0;
+    background: none;
+    padding: 0 2px;
+    font-size: var(--ps-font-size-lg);
+    line-height: 1;
+    color: var(--ps-text-muted);
+    cursor: pointer;
+  }
+  .pin.on {
+    color: var(--ps-accent);
   }
   .branch {
     margin-left: var(--ps-space-2);

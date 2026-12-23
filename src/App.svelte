@@ -167,6 +167,43 @@
     setTimeout(() => (toast = null), 6000);
   }
 
+  // Pinned sites come first in the list and the tray menu.
+  const pinned = $derived(settings?.pinnedSites ?? []);
+  async function togglePin(name: string) {
+    if (!settings) return;
+    const next = pinned.includes(name) ? pinned.filter((n) => n !== name) : [...pinned, name];
+    try {
+      onSettingsChange(await api.updateSettings({ ...settings, pinnedSites: next }));
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  }
+  $effect(() => {
+    const ordered = [...projects].sort(
+      (a, b) => Number(pinned.includes(b.name)) - Number(pinned.includes(a.name)) || a.name.localeCompare(b.name),
+    );
+    api
+      .setTraySites(ordered.map((p) => ({ name: p.name, running: p.status.toLowerCase().startsWith("running") })))
+      .catch(() => {});
+  });
+
+  async function traySite(action: string, name: string) {
+    const p = projects.find((x) => x.name === name);
+    if (!p) return;
+    try {
+      if (action === "open") {
+        await api.openSiteUrl(p.primary_url || p.httpsurl || p.httpurl, name);
+      } else if (action === "start" || action === "stop") {
+        jobs.add(await api.runAction(action, name), `${action === "start" ? "Starting" : "Stopping"} ${name}`, {
+          action,
+          project: name,
+        });
+      }
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  }
+
   async function globalAction(action: Action) {
     const titles: Record<string, string> = {
       "start-all": "Starting all sites",
@@ -231,6 +268,7 @@
         }
       });
       unlisten.push(await listen<string>("tray://action", (e) => globalAction(e.payload as Action)));
+      unlisten.push(await listen<{ action: string; name: string }>("tray://site", (e) => traySite(e.payload.action, e.payload.name)));
       await refresh();
       adminLinks = await api.adminLinks().catch(() => ({}));
       loginTypes = await api.adminLoginTypes().catch(() => []);
@@ -327,6 +365,8 @@
         bind:creating={startCreating}
         bind:adding={startAdding}
         sandbox={info?.sandbox ?? false}
+        {pinned}
+        onTogglePin={togglePin}
       />
     {:else if view === "health"}
       <Health {checks} onRecheck={() => runChecks(true)} />

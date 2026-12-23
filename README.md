@@ -17,7 +17,8 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Health page: checks DDEV, Docker, web ports, disk space, site addresses and HTTPS, with fix buttons (for example, Start Docker), plus a recommended container engine for your computer.
 - When something fails, Portside explains why in plain English and offers a fix or Try again.
 - Packs: optional features for the platforms you use, switched on in Settings. All are off by default, and nothing platform-specific is built into the core.
-- Menu bar (macOS) / system tray (Windows, Linux) icon with quick actions.
+- Menu bar (macOS) / system tray (Windows, Linux) icon with quick actions, including starting, stopping and opening each site (pinned sites first).
+- Optional automatic backups of running sites to a folder of your choice.
 - Show or hide Portside in the menu bar/tray and in the Dock/taskbar.
 - Light / dark theme that follows your computer by default.
 - Settings export and import (logins aren't included; your folders on each computer are kept).

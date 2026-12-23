@@ -6,6 +6,7 @@
 
 mod addons;
 mod apps;
+mod autobackup;
 mod backup;
 mod commands;
 mod dbtools;
@@ -104,6 +105,8 @@ pub fn run() {
                     "release"
                 }
             );
+            // Optional automatic backups (does nothing unless a folder is set).
+            autobackup::start(handle.clone());
             // Admin logins saved by older versions move into the keychain.
             if let Ok(dir) = handle.path().app_data_dir() {
                 sites::Logins::new(&dir).migrate();
@@ -164,6 +167,8 @@ pub fn run() {
             commands::site_password,
             commands::list_subfolders,
             commands::site_tools,
+            commands::set_tray_sites,
+            commands::auto_backup_now,
             commands::site_extras,
             commands::set_site_note,
             commands::backup_site,
