@@ -438,6 +438,235 @@ pub async fn resources(
     })
 }
 
+/// The site's folder, from DDEV.
+async fn site_folder(bin: &std::path::Path, name: &str) -> AppResult<(Project, PathBuf)> {
+    let p = find_project(bin, name).await?;
+    let dir = PathBuf::from(&p.approot);
+    Ok((p, dir))
+}
+
+/// A path DDEV can reach: inside the built-in engine, Windows paths are
+/// seen as /mnt/c/... .
+fn ddev_path(bin: &std::path::Path, file: &str) -> AppResult<String> {
+    if crate::wsl::is_wsl_ddev(bin) {
+        crate::wsl::to_linux(std::path::Path::new(file)).ok_or_else(|| {
+            AppError::InvalidSettings(
+                "Portside can't reach that file from its built-in engine.".into(),
+            )
+        })
+    } else {
+        Ok(file.to_string())
+    }
+}
+
+fn start_job(app: &AppHandle, bin: PathBuf, steps: Vec<ddev::Step>) -> AppResult<JobStarted> {
+    let preview = sites::preview(&steps, None);
+    ddev::spawn_steps(app, bin, steps, preview)
+}
+
+#[tauri::command]
+pub async fn list_snapshots(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<Vec<crate::dbtools::Snapshot>> {
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let notes = crate::dbtools::Notes::new(&app.path().app_data_dir()?);
+    tauri::async_runtime::spawn_blocking(move || crate::dbtools::list(&dir, &notes))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
+}
+
+/// Take a snapshot of the database, named from `label` (or the time).
+#[tauri::command]
+pub async fn take_snapshot(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    label: String,
+    note: String,
+) -> AppResult<JobStarted> {
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let slug = crate::dbtools::slug(&label);
+    let snapshot = if slug.is_empty() {
+        format!("{name}_{}", crate::dbtools::now_secs())
+    } else {
+        slug
+    };
+    if !crate::dbtools::valid_snapshot_name(&snapshot) {
+        return Err(AppError::InvalidSettings(
+            "Use letters and numbers for the snapshot name.".into(),
+        ));
+    }
+    let notes = crate::dbtools::Notes::new(&app.path().app_data_dir()?);
+    if crate::dbtools::list(&dir, &notes)
+        .iter()
+        .any(|s| s.name == snapshot)
+    {
+        return Err(AppError::InvalidSettings(format!(
+            "There's already a snapshot called \"{snapshot}\". Pick another name."
+        )));
+    }
+    notes.set(&dir, &snapshot, &note)?;
+    log::info!("snapshot {snapshot} of {name}");
+    start_job(&app, bin, crate::dbtools::take_steps(&dir, &snapshot))
+}
+
+/// Put a snapshot back, saving the current database first if asked.
+#[tauri::command]
+pub async fn restore_snapshot(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    snapshot: String,
+    save_first: bool,
+) -> AppResult<JobStarted> {
+    if !crate::dbtools::valid_snapshot_name(&snapshot) {
+        return Err(AppError::InvalidSettings(
+            "That snapshot name isn't valid.".into(),
+        ));
+    }
+    sandbox_allows(&app, &name, "restored")?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let first = save_first.then(|| format!("{name}_before-restore_{}", crate::dbtools::now_secs()));
+    log::info!("restoring {snapshot} into {name}");
+    start_job(
+        &app,
+        bin,
+        crate::dbtools::restore_steps(&dir, &snapshot, first.as_deref()),
+    )
+}
+
+/// Delete a snapshot's files for good (the UI confirms first).
+#[tauri::command]
+pub async fn delete_snapshot(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    snapshot: String,
+) -> AppResult<usize> {
+    sandbox_allows(&app, &name, "have snapshots deleted")?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let removed = crate::dbtools::delete(&dir, &snapshot)?;
+    crate::dbtools::Notes::new(&app.path().app_data_dir()?).set(&dir, &snapshot, "")?;
+    log::info!("deleted snapshot {snapshot} of {name} ({removed} entries)");
+    Ok(removed)
+}
+
+#[tauri::command]
+pub async fn set_snapshot_note(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    snapshot: String,
+    note: String,
+) -> AppResult<()> {
+    if !crate::dbtools::valid_snapshot_name(&snapshot) {
+        return Err(AppError::InvalidSettings(
+            "That snapshot name isn't valid.".into(),
+        ));
+    }
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    crate::dbtools::Notes::new(&app.path().app_data_dir()?).set(&dir, &snapshot, &note)
+}
+
+/// Save the database to a file the person picked.
+#[tauri::command]
+pub async fn export_database(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    file: String,
+) -> AppResult<JobStarted> {
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let target = ddev_path(&bin, &file)?;
+    log::info!("exporting the database of {name}");
+    start_job(&app, bin, crate::dbtools::export_steps(&dir, &target))
+}
+
+/// Replace the database with a file, after a snapshot if asked.
+#[tauri::command]
+pub async fn import_database(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    file: String,
+    save_first: bool,
+) -> AppResult<JobStarted> {
+    if !crate::dbtools::importable(&file) || !std::path::Path::new(&file).is_file() {
+        return Err(AppError::InvalidSettings(
+            "Pick a database file: .sql, .sql.gz, .zip or a similar archive.".into(),
+        ));
+    }
+    sandbox_allows(&app, &name, "given a new database")?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let source = ddev_path(&bin, &file)?;
+    let first = save_first.then(|| format!("{name}_before-import_{}", crate::dbtools::now_secs()));
+    log::info!("importing a database into {name}");
+    start_job(
+        &app,
+        bin,
+        crate::dbtools::import_steps(&dir, &source, first.as_deref()),
+    )
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigChoices {
+    php_versions: Vec<&'static str>,
+    webservers: Vec<&'static str>,
+}
+
+#[tauri::command]
+pub fn site_config_choices() -> ConfigChoices {
+    ConfigChoices {
+        php_versions: crate::dbtools::PHP_VERSIONS.to_vec(),
+        webservers: crate::dbtools::WEBSERVERS.to_vec(),
+    }
+}
+
+/// Change a site's PHP version and web server (and restart it if running).
+#[tauri::command]
+pub async fn set_site_config(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    php: String,
+    webserver: String,
+) -> AppResult<JobStarted> {
+    if !crate::dbtools::PHP_VERSIONS.contains(&php.as_str())
+        || !crate::dbtools::WEBSERVERS.contains(&webserver.as_str())
+    {
+        return Err(AppError::InvalidSettings(
+            "Pick a PHP version and web server from the lists.".into(),
+        ));
+    }
+    sandbox_allows(&app, &name, "reconfigured")?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    for key in ["php_version", "webserver_type"] {
+        if let Some(file) = crate::dbtools::override_for(&dir, key) {
+            return Err(AppError::Fix(format!(
+                "This site sets {key} in .ddev/{file}, which would undo the change. Change it there instead."
+            )));
+        }
+    }
+    let running = project.status.to_lowercase().starts_with("running");
+    log::info!("{name}: PHP {php}, {webserver}");
+    start_job(
+        &app,
+        bin,
+        crate::dbtools::config_steps(&dir, &php, &webserver, running),
+    )
+}
+
 fn packs_dir(app: &AppHandle) -> AppResult<PathBuf> {
     Ok(app.path().app_data_dir()?.join("packs"))
 }

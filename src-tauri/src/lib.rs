@@ -2,6 +2,7 @@
 
 mod apps;
 mod commands;
+mod dbtools;
 mod ddev;
 mod details;
 mod devmode;
@@ -177,6 +178,15 @@ pub fn run() {
             commands::open_in_editor,
             commands::site_details,
             commands::resources,
+            commands::list_snapshots,
+            commands::take_snapshot,
+            commands::restore_snapshot,
+            commands::delete_snapshot,
+            commands::set_snapshot_note,
+            commands::export_database,
+            commands::import_database,
+            commands::site_config_choices,
+            commands::set_site_config,
             commands::set_site_browser,
             commands::rename_site,
             commands::admin_login_types,

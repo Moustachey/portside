@@ -9,6 +9,9 @@
   import RenameSiteDialog from "./RenameSiteDialog.svelte";
   import MailDialog from "./MailDialog.svelte";
   import DetailsDialog from "./DetailsDialog.svelte";
+  import SnapshotsDialog from "./SnapshotsDialog.svelte";
+  import DatabaseDialog from "./DatabaseDialog.svelte";
+  import SiteSettingsDialog from "./SiteSettingsDialog.svelte";
   import { tick } from "svelte";
   import { projectTypeLabel } from "../lib/labels";
   import { ui } from "../lib/mode.svelte";
@@ -81,6 +84,9 @@
   let showRename = $state(false);
   let showMail = $state(false);
   let showDetails = $state(false);
+  let showSnapshots = $state(false);
+  let showDatabase = $state(false);
+  let showSettings = $state(false);
   let menu = $state<HTMLDivElement>();
   let moreButton = $state<HTMLButtonElement>();
 
@@ -219,6 +225,9 @@
             Logs…
           </button>
           <button role="menuitem" onclick={() => choose(openEditor)}>Open in editor</button>
+          <button role="menuitem" onclick={() => choose(() => (showSnapshots = true))}>Snapshots…</button>
+          <button role="menuitem" onclick={() => choose(() => (showDatabase = true))}>Database…</button>
+          <button role="menuitem" onclick={() => choose(() => (showSettings = true))} disabled={busy}>PHP and web server…</button>
           <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
           <button role="menuitem" onclick={() => choose(() => (showRename = true))} disabled={busy}>
             Rename…
@@ -233,6 +242,15 @@
 
   {#if showLogs}
     <LogsDialog name={project.name} onClose={() => (showLogs = false)} />
+  {/if}
+  {#if showSnapshots}
+    <SnapshotsDialog {project} {onError} onClose={() => (showSnapshots = false)} />
+  {/if}
+  {#if showDatabase}
+    <DatabaseDialog {project} onClose={() => (showDatabase = false)} />
+  {/if}
+  {#if showSettings}
+    <SiteSettingsDialog {project} onClose={() => (showSettings = false)} />
   {/if}
   {#if showDetails}
     <DetailsDialog {project} {onError} onClose={() => (showDetails = false)} />

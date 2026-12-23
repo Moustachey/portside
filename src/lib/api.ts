@@ -66,6 +66,18 @@ export interface SiteDetails {
   snapshotsBytes: number;
   urls: string[];
   mailUrl: string;
+  dbPort: string;
+  dbUser: string;
+  dbPassword: string;
+  dbName: string;
+}
+
+export interface Snapshot {
+  name: string;
+  /** Seconds since 1970. */
+  created: number;
+  bytes: number;
+  note: string;
 }
 
 export interface InstalledApp {
@@ -285,6 +297,18 @@ export const api = {
   installedApps: () => invoke<{ browsers: InstalledApp[]; editors: InstalledApp[] }>("installed_apps"),
   openSiteUrl: (url: string, site?: string) => invoke<void>("open_site_url", { url, site: site ?? null }),
   resources: () => invoke<Resources>("resources"),
+  listSnapshots: (name: string) => invoke<Snapshot[]>("list_snapshots", { name }),
+  takeSnapshot: (name: string, label: string, note: string) => invoke<JobStarted>("take_snapshot", { name, label, note }),
+  restoreSnapshot: (name: string, snapshot: string, saveFirst: boolean) =>
+    invoke<JobStarted>("restore_snapshot", { name, snapshot, saveFirst }),
+  deleteSnapshot: (name: string, snapshot: string) => invoke<number>("delete_snapshot", { name, snapshot }),
+  setSnapshotNote: (name: string, snapshot: string, note: string) => invoke<void>("set_snapshot_note", { name, snapshot, note }),
+  exportDatabase: (name: string, file: string) => invoke<JobStarted>("export_database", { name, file }),
+  importDatabase: (name: string, file: string, saveFirst: boolean) =>
+    invoke<JobStarted>("import_database", { name, file, saveFirst }),
+  siteConfigChoices: () => invoke<{ phpVersions: string[]; webservers: string[] }>("site_config_choices"),
+  setSiteConfig: (name: string, php: string, webserver: string) =>
+    invoke<JobStarted>("set_site_config", { name, php, webserver }),
   siteDetails: (name: string) => invoke<SiteDetails>("site_details", { name }),
   setSiteBrowser: (name: string, browser: string | null) => invoke<Settings>("set_site_browser", { name, browser }),
   openInEditor: (name: string) => invoke<void>("open_in_editor", { name }),

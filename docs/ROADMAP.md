@@ -33,12 +33,15 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Simple and Pro modes: Pro shows DDEV commands, full output and a denser layout first (nothing is Pro-only)
 - [x] Resources on the Health page: memory and CPU per site, snapshot sizes, Docker disk use (read only)
 - [x] Report a problem from Settings (opens a GitHub issue with your version filled in)
+- [x] Snapshots with names and notes: take, restore (saving the current database first), delete
+- [x] Database: connection details, export to a file, import from a file (with a snapshot first)
+- [x] Change a site's PHP version and web server without editing files
 - [x] Command palette (Cmd+K on macOS, Ctrl+K elsewhere) and keyboard shortcuts
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next
 
-- Snapshots and restore, database tools, PHP and service settings without editing files
+- More site settings without editing files (database version, domains, environment variables)
 - Git and environments (local, staging, live) with safe deploys
 - More platform Packs (starters, admin links and tools for popular frameworks and CMSs)
 

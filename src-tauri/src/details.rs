@@ -26,6 +26,12 @@ pub struct SiteDetails {
     pub snapshots_bytes: u64,
     pub urls: Vec<String>,
     pub mail_url: String,
+    /// For database apps on this computer: host 127.0.0.1 and this port
+    /// (empty while the site is stopped).
+    pub db_port: String,
+    pub db_user: String,
+    pub db_password: String,
+    pub db_name: String,
 }
 
 fn text(v: &serde_json::Value, key: &str) -> String {
@@ -88,6 +94,10 @@ pub fn parse_describe(output: &str) -> Option<SiteDetails> {
         php_version: text(&raw, "php_version"),
         webserver: text(&raw, "webserver_type"),
         database,
+        db_port: text(&db, "published_port"),
+        db_user: text(&db, "username"),
+        db_password: text(&db, "password"),
+        db_name: text(&db, "dbname"),
         urls,
         mail_url: [text(&raw, "mailpit_https_url"), text(&raw, "mailpit_url")]
             .into_iter()
@@ -179,11 +189,13 @@ mod tests {
     #[test]
     fn reads_describe_output() {
         let out = r#"{"level":"info","msg":"x"}
-{"level":"info","msg":"","raw":{"name":"blog","approot":"/sites/blog","docroot":"web","php_version":"8.3","webserver_type":"nginx-fpm","dbinfo":{"database_type":"mariadb","database_version":"10.11"},"urls":["https://blog.ddev.site"],"mailpit_https_url":"https://blog.ddev.site:8026"}}"#;
+{"level":"info","msg":"","raw":{"name":"blog","approot":"/sites/blog","docroot":"web","php_version":"8.3","webserver_type":"nginx-fpm","dbinfo":{"database_type":"mariadb","database_version":"10.11","published_port":32768,"username":"db","password":"db","dbname":"db"},"urls":["https://blog.ddev.site"],"mailpit_https_url":"https://blog.ddev.site:8026"}}"#;
         let d = parse_describe(out).unwrap();
         assert_eq!(d.name, "blog");
         assert_eq!(d.docroot, "web");
         assert_eq!(d.database, "MariaDB 10.11");
+        assert_eq!(d.db_port, "32768");
+        assert_eq!(d.db_user, "db");
         assert_eq!(d.urls, vec!["https://blog.ddev.site"]);
         assert_eq!(d.mail_url, "https://blog.ddev.site:8026");
         assert!(parse_describe("not json").is_none());
