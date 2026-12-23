@@ -36,11 +36,11 @@ class Fixer {
         starting: "Starting Docker…",
         done: "Finishing…",
       };
-      if (this.engineInstalling !== null) this.engineInstalling = words[e.payload.stage] ?? "Working…";
+      if (this.engineInstalling !== null) this.engineInstalling = words[e.payload.stage] ?? (e.payload.stage ? `${e.payload.stage}…` : "Working…");
     });
   }
 
-  /** Windows: set up Portside's built-in engine. Takes a few minutes. */
+  /** Set up Portside's built-in engine (Windows; macOS experimental). Takes a few minutes. */
   async installEngine() {
     if (this.engineInstalling !== null) return;
     this.engineInstalling = "Starting…";

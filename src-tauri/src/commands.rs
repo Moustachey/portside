@@ -1854,9 +1854,9 @@ pub fn open_packs_folder(app: AppHandle) -> AppResult<()> {
 
 /// Run every health check.
 #[tauri::command]
-pub async fn run_doctor(state: State<'_, SettingsState>) -> AppResult<Vec<Check>> {
+pub async fn run_doctor(app: AppHandle, state: State<'_, SettingsState>) -> AppResult<Vec<Check>> {
     let settings = current_settings(&state);
-    Ok(doctor::run(settings.ddev_path.as_deref()).await)
+    Ok(doctor::run(settings.ddev_path.as_deref(), Some(&app)).await)
 }
 
 /// Run a fix the person chose. Returns a message to show them.
@@ -2368,7 +2368,7 @@ pub async fn diagnostics(
 ) -> AppResult<Diagnostics> {
     let settings = current_settings(&state);
     let info = app_info(app.clone());
-    let checks = doctor::run(settings.ddev_path.as_deref()).await;
+    let checks = doctor::run(settings.ddev_path.as_deref(), Some(&app)).await;
     let ddev = match ddev_binary(&state) {
         Ok(bin) => ddev::version(&bin)
             .await
@@ -2720,6 +2720,9 @@ pub async fn mail_clear(state: State<'_, SettingsState>, name: String) -> AppRes
 /// its Linux system with the sites inside it.
 #[tauri::command]
 pub async fn builtin_engine_off(app: AppHandle, remove: bool) -> AppResult<String> {
+    if cfg!(target_os = "macos") {
+        return crate::lima::turn_off(&app, remove).await;
+    }
     crate::wsl::turn_off(&app, remove).await
 }
 

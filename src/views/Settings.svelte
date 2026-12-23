@@ -4,6 +4,7 @@
   import { api, errorMessage, type AppInfo, type GlobalSettings, type InstalledApp, type Kit, type Settings } from "../lib/api";
   import { applyCustomCss } from "../lib/theme";
   import PacksSection from "../components/PacksSection.svelte";
+  import { fixer } from "../lib/fixes.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
 
   let {
@@ -472,6 +473,22 @@
 
   <PacksSection onToggled={onPacksChanged} />
 
+  {#if info.os === "macos" && !settings.builtinEngine}
+    <section class="card pad">
+      <h2>Built-in engine <span class="muted">(experimental)</span></h2>
+      <p class="muted">
+        Run Docker in a small Linux virtual machine that Portside manages (Lima, free and open source), instead of a
+        Docker app. It downloads about 1 GB the first time and takes a few minutes. Your own Docker app and its sites are
+        left as they are, but stop their sites first: two engines can't share the web ports.
+      </p>
+      <p class="row">
+        <button class="btn" onclick={() => fixer.installEngine()} disabled={fixer.engineInstalling !== null}>
+          {fixer.engineInstalling ?? "Set up the built-in engine"}
+        </button>
+      </p>
+    </section>
+  {/if}
+
   {#if settings.builtinEngine}
     <section class="card pad">
       <h2>Built-in engine</h2>
@@ -480,7 +497,7 @@
       {#if confirmRemove}
         <p class="note">
           Removing it deletes Portside's Linux system, <strong>including the sites and databases inside it</strong>.
-          Sites in your Windows folders are kept. This can't be undone.
+          Sites in your own folders are kept. This can't be undone.
         </p>
         <p class="row">
           <button class="btn" onclick={() => (confirmRemove = false)} disabled={engineBusy}>Cancel</button>

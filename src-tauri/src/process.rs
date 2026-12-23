@@ -17,6 +17,11 @@ pub fn command(program: &Path) -> Command {
     if let Some(home) = crate::devmode::sandbox_home() {
         cmd.env(crate::devmode::ENV_DDEV_HOME, home);
     }
+    // macOS built-in engine: Portside's own commands use its own Docker
+    // (Docker settings of your own are left as they are).
+    if crate::lima::active() {
+        cmd.env("DOCKER_HOST", crate::lima::docker_host());
+    }
     cmd.kill_on_drop(true);
     #[cfg(windows)]
     {

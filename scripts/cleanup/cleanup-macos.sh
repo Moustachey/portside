@@ -90,6 +90,17 @@ else
   esac
 fi
 
+# The built-in engine (experimental): stop and delete Portside's own Lima
+# virtual machine. A Lima setup of your own (~/.lima) isn't touched.
+LIMACTL="$SUPPORT/bin/lima/bin/limactl"
+if [ -d "$HOME/.portside-lima" ]; then
+  say "  stop and delete Portside's built-in engine (virtual machine in ~/.portside-lima)"
+  if [ -x "$LIMACTL" ]; then
+    run env LIMA_HOME="$HOME/.portside-lima" "$LIMACTL" delete --force portside >/dev/null 2>&1 || true
+  fi
+  remove "$HOME/.portside-lima"
+fi
+
 say "3. Removing the app"
 remove "/Applications/Portside.app"
 remove "$HOME/Applications/Portside.app"

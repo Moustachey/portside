@@ -103,7 +103,7 @@ impl Check {
 }
 
 /// Run every check. Independent checks run at the same time.
-pub async fn run(ddev_override: Option<&str>) -> Vec<Check> {
+pub async fn run(ddev_override: Option<&str>, app: Option<&tauri::AppHandle>) -> Vec<Check> {
     let ddev_bin = paths::resolve_ddev(ddev_override);
     let (ddev_check, engine, ports, disk, dns, https) = tokio::join!(
         check_ddev(ddev_bin.clone()),
@@ -111,7 +111,7 @@ pub async fn run(ddev_override: Option<&str>) -> Vec<Check> {
         check_ports(),
         tokio::task::spawn_blocking(check_disk),
         tokio::task::spawn_blocking(check_dns),
-        check_https(),
+        check_https(app),
     );
     // Operating system settings come first: nothing else works without them.
     let mut checks = crate::system::checks(engine.running).await;
@@ -274,7 +274,7 @@ fn check_engine(status: &EngineStatus) -> Check {
         .clone()
         .unwrap_or_else(|| "Docker isn't running.".into());
     let check = Check::new("engine", title, Level::Problem, detail);
-    if crate::wsl::active() {
+    if crate::wsl::active() || crate::lima::active() {
         return check.with_fix(FixId::StartEngine, "Start the built-in engine");
     }
     match engine_app(status) {
@@ -460,7 +460,7 @@ async fn live_context(docker: &Path, current: Option<&str>) -> Option<String> {
 /// Colima, Rancher Desktop…) and talks to one at a time, its "context".
 /// If the chosen one is stopped but another is running, say so.
 async fn check_context(engine: &EngineStatus) -> Option<Check> {
-    if crate::wsl::active() || engine.docker_cli.is_none() {
+    if crate::wsl::active() || crate::lima::active() || engine.docker_cli.is_none() {
         return None;
     }
     let title = "Docker engine in use";
@@ -741,8 +741,27 @@ fn check_dns() -> Check {
 
 // ---------------------------------------------------------------- HTTPS
 
-async fn check_https() -> Check {
+async fn check_https(app: Option<&tauri::AppHandle>) -> Check {
     let title = "HTTPS certificates";
+    // Built-in engine: DDEV runs inside Portside's WSL system, with its own
+    // certificate authority that Windows needs to trust.
+    if let (true, Some(app)) = (crate::wsl::active(), app) {
+        if crate::wsl::https_trusted(app).await {
+            return Check::new(
+                "https",
+                title,
+                Level::Ok,
+                "Your sites use trusted HTTPS certificates.",
+            );
+        }
+        return Check::new(
+            "https",
+            title,
+            Level::Warning,
+            "HTTPS from the built-in engine isn't trusted yet, so browsers will show a security warning. Windows asks you to confirm once.",
+        )
+        .with_fix(FixId::TrustHttps, "Trust HTTPS");
+    }
     let Some(mkcert) = paths::find_executable("mkcert") else {
         return Check::new(
             "https",
@@ -871,7 +890,12 @@ async fn apply_inner(
             let version = crate::installer::install_ddev(app, &dir).await?;
             Ok(format!("DDEV {version} is installed and ready."))
         }
+        FixId::InstallBuiltInEngine if cfg!(target_os = "macos") => crate::lima::install(app).await,
         FixId::InstallBuiltInEngine => crate::wsl::install(app).await,
+        FixId::StartEngine if crate::lima::active() => {
+            tauri::async_runtime::spawn(crate::lima::ensure_running(app.clone()));
+            Ok("Starting Portside's built-in engine…".into())
+        }
         FixId::StartEngine if crate::wsl::active() => {
             crate::wsl::start_keepalive();
             Ok("Starting Portside's built-in engine…".into())
@@ -895,6 +919,7 @@ async fn apply_inner(
                 Err(AppError::Fix(first_line(&out.stderr)))
             }
         }
+        FixId::TrustHttps if crate::wsl::active() => crate::wsl::trust_https(app).await,
         FixId::TrustHttps => crate::https::trust().await,
         FixId::InstallHostsHelper => crate::hosts::install_helper().await,
         FixId::UseRunningContext => {

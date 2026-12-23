@@ -19,7 +19,8 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] First-run setup: essentials (DDEV, container engine, HTTPS), sites folder and platforms, every step skippable
 - [x] Linux: install Docker Engine for you with the system's own packages (no VM, the lightest option)
 - [x] Built-in engine on Windows: Docker Engine inside a Portside-managed WSL2 system (no Docker Desktop), with a switch to turn it off or remove it
-- [ ] Built-in engine on macOS: Lima, free and open source (OrbStack stays recommended for personal use)
+- [x] Built-in engine on macOS (experimental): Docker in a Lima virtual machine, free and open source (OrbStack stays recommended for personal use)
+- [x] Trusted HTTPS with the built-in engine on Windows (one Windows confirmation, no admin)
 - [x] Trust HTTPS on macOS and Linux without a terminal (the system's own password window)
 - [x] Live site logs (web server, PHP and database) with search
 - [x] Built-in mail inbox: read the emails a site sends without leaving the app

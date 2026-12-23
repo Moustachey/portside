@@ -35,7 +35,7 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Packs can add lists and tools for existing sites, such as extensions, users and on/off settings.
 - Automatic updates from GitHub Releases.
 
-Portside can install or repair DDEV for you (no password or terminal). For now a Docker provider needs to be installed already; first-run setup will handle that too.
+Portside can install or repair DDEV for you (no password or terminal). On Windows it can also run Docker for you in its own small Linux system, and on macOS (experimental) in its own small virtual machine, so no Docker app is needed. For now a Docker provider needs to be installed already; first-run setup will handle that too.
 
 ## Principles
 

@@ -161,6 +161,14 @@ if ($ours) {
   }
 }
 
+# The built-in engine's HTTPS authority, trusted for this Windows user
+# (its subject says portside@, so your own mkcert authority is left alone).
+$ours = Get-ChildItem Cert:\CurrentUser\Root -ErrorAction SilentlyContinue | Where-Object { $_.Subject -like '*OU=portside@*' }
+foreach ($c in $ours) {
+  Say "  remove trusted certificate $($c.Subject)"
+  if (-not $DryRun) { Remove-Item -LiteralPath $c.PSPath -ErrorAction SilentlyContinue }
+}
+
 # The hosts helper: a scheduled task and its admin-only folder.
 $helperDir = "$env:ProgramData\Portside"
 $hasTask = $null -ne (Get-ScheduledTask -TaskPath '\Portside\' -TaskName 'HostsHelper' -ErrorAction SilentlyContinue)

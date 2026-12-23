@@ -22,6 +22,7 @@ mod https;
 mod installer;
 mod kits;
 mod library;
+mod lima;
 mod logs;
 mod mail;
 mod packs;
@@ -121,7 +122,11 @@ pub fn run() {
                     devmode::enable_sandbox(home);
                 }
             }
-            if settings.builtin_engine {
+            if settings.builtin_engine && cfg!(target_os = "macos") {
+                lima::set_active(true);
+                log::info!("Built-in engine on: Docker from {}", lima::docker_host());
+                tauri::async_runtime::spawn(lima::ensure_running(handle.clone()));
+            } else if settings.builtin_engine {
                 wsl::set_active(true);
                 if wsl::active() {
                     log::info!(

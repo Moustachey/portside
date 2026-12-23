@@ -45,6 +45,29 @@ pub async fn status() -> EngineStatus {
                 .then(|| "Portside's built-in engine is starting. Give it a moment.".into()),
         };
     }
+    if crate::lima::active() {
+        // The Docker socket answers once the virtual machine is up.
+        let running = crate::lima::socket().exists();
+        let version = match paths::find_executable("docker") {
+            Some(docker) if running => {
+                process::capture(&docker, &["info", "--format", "{{.ServerVersion}}"])
+                    .await
+                    .ok()
+                    .filter(|o| o.success)
+                    .map(|o| o.stdout.trim().to_string())
+            }
+            _ => None,
+        };
+        return EngineStatus {
+            docker_cli: paths::find_executable("docker").map(|p| p.display().to_string()),
+            running,
+            server_version: version.or_else(|| running.then(|| "built-in".into())),
+            context: Some("portside".into()),
+            providers_installed: vec![BUILT_IN.into()],
+            problem: (!running)
+                .then(|| "Portside's built-in engine is starting. Give it a moment.".into()),
+        };
+    }
     let Some(docker) = paths::find_executable("docker") else {
         return EngineStatus {
             docker_cli: None,

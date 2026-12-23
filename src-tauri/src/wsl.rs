@@ -644,6 +644,82 @@ pub fn wsl_problem(text: &str) -> String {
     }
 }
 
+/// The built-in engine's HTTPS authority (made inside the distro by
+/// mkcert, which DDEV there signs site certificates with), as PEM text.
+pub async fn ca_pem() -> Option<String> {
+    // Makes the authority if there's none yet. Trusting it inside Linux
+    // needs root and isn't needed: browsers run on Windows.
+    let _ = wsl_quick(
+        &["-d", DISTRO, "-u", USER, "--exec", "mkcert", "-install"],
+        60,
+    )
+    .await;
+    let out = wsl_quick(
+        &[
+            "-d",
+            DISTRO,
+            "-u",
+            USER,
+            "--exec",
+            "sh",
+            "-c",
+            "cat \"$(mkcert -CAROOT)/rootCA.pem\"",
+        ],
+        20,
+    )
+    .await?;
+    let pem = out.stdout.trim().to_string();
+    (out.success && pem.starts_with("-----BEGIN CERTIFICATE-----")).then_some(pem)
+}
+
+fn trusted_marker(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join("wsl-https-trusted.txt"))
+}
+
+/// Windows trusts the built-in engine's HTTPS authority (as recorded when
+/// Portside added it).
+pub async fn https_trusted(app: &AppHandle) -> bool {
+    let Some(pem) = ca_pem().await else {
+        return false;
+    };
+    let hash = installer::sha256_hex(pem.as_bytes());
+    trusted_marker(app)
+        .and_then(|m| std::fs::read_to_string(m).ok())
+        .is_some_and(|t| t.trim() == hash)
+}
+
+/// Add the built-in engine's HTTPS authority to this Windows user's
+/// trusted roots. Windows shows its own confirmation once. No admin needed.
+pub async fn trust_https(app: &AppHandle) -> AppResult<String> {
+    let pem = ca_pem().await.ok_or_else(|| {
+        AppError::Fix("Portside couldn't read the built-in engine's HTTPS certificate. Make sure the engine is running, then try again.".into())
+    })?;
+    let file = std::env::temp_dir().join(format!("portside-wsl-ca-{}.pem", std::process::id()));
+    std::fs::write(&file, &pem)?;
+    let certutil = Path::new(r"C:\Windows\System32\certutil.exe");
+    let out = process::capture(
+        certutil,
+        &["-user", "-addstore", "Root", &file.to_string_lossy()],
+    )
+    .await;
+    let _ = std::fs::remove_file(&file);
+    let out = out?;
+    if !out.success {
+        log::warn!("certutil: {} {}", out.stdout.trim(), out.stderr.trim());
+        return Err(AppError::Fix(
+            "Windows didn't add the certificate (the confirmation may have been closed). Try again and choose Yes.".into(),
+        ));
+    }
+    if let Some(marker) = trusted_marker(app) {
+        let _ = std::fs::write(marker, installer::sha256_hex(pem.as_bytes()));
+    }
+    log::info!("built-in engine: HTTPS authority trusted for this Windows user");
+    Ok("HTTPS is now trusted. Restart your browser, and restart running sites.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -67,8 +67,9 @@ pub struct Settings {
     pub sites_folder: Option<String>,
     /// Ids of Packs the person has switched on. Empty by default.
     pub enabled_packs: Vec<String>,
-    /// Windows: use Portside's built-in engine (Docker Engine in its own
-    /// WSL system) instead of a Docker app.
+    /// Use Portside's built-in engine instead of a Docker app: on Windows,
+    /// Docker Engine in its own WSL system; on macOS (experimental), Docker
+    /// in a Lima virtual machine.
     pub builtin_engine: bool,
     /// Folders kept in sync: sites found in them are added by themselves,
     /// and sites whose folder is gone are taken off the list.
