@@ -20,6 +20,7 @@ mod hosts;
 mod https;
 mod installer;
 mod kits;
+mod library;
 mod logs;
 mod mail;
 mod packs;
@@ -163,6 +164,11 @@ pub fn run() {
             commands::site_password,
             commands::list_subfolders,
             commands::site_tools,
+            commands::site_action_run,
+            commands::library_list,
+            commands::library_add,
+            commands::library_remove,
+            commands::library_install,
             commands::database_version,
             commands::set_database_version,
             commands::import_sources,

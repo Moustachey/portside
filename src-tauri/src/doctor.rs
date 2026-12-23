@@ -354,25 +354,28 @@ async fn router_ports() -> String {
 /// macOS and Linux: whether new addresses outside ddev.site can be added
 /// without a password. Shown only to people who use such addresses.
 async fn check_site_addresses() -> Option<Check> {
-    if cfg!(windows) {
-        return None;
-    }
     let title = "Site addresses";
     if crate::hosts::helper_ready().await {
         return Some(Check::new(
             "site-addresses",
             title,
             Level::Ok,
-            "Portside adds addresses like blog.local without asking for your password.",
+            "Portside adds addresses like blog.local without asking each time.",
         ));
     }
-    let hosts = std::fs::read_to_string("/etc/hosts").unwrap_or_default();
+    let path = if cfg!(windows) {
+        std::env::var("windir").unwrap_or_else(|_| r"C:\Windows".into())
+            + r"\System32\drivers\etc\hosts"
+    } else {
+        "/etc/hosts".to_string()
+    };
+    let hosts = std::fs::read_to_string(path).unwrap_or_default();
     hosts.lines().any(|l| l.ends_with(crate::hosts::MARK)).then(|| {
         Check::new(
             "site-addresses",
             title,
             Level::Warning,
-            "Each new address like blog.local asks for your password. Allow Portside to add them without asking (asks once).",
+            "Each new address like blog.local asks for your permission. Allow Portside to add them without asking (asks once).",
         )
         .with_fix(FixId::InstallHostsHelper, "Allow")
     })

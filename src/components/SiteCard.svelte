@@ -1,6 +1,6 @@
 <script lang="ts">
   import { copyText } from "../lib/clipboard";
-  import { api, errorMessage, type Action, type Project, type SiteForm, type SiteLogin, type SiteTool } from "../lib/api";
+  import { api, errorMessage, type Action, type Project, type SiteLogin, type SiteToolsView } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
   import StatusBadge from "./StatusBadge.svelte";
   import CopyCommand from "./CopyCommand.svelte";
@@ -99,12 +99,12 @@
   let showGit = $state(false);
   let showTools = $state(false);
   // Lists and forms from switched-on Packs for this kind of site.
-  let packTools = $state<{ tools: SiteTool[]; forms: SiteForm[] } | null>(null);
+  let packTools = $state<SiteToolsView | null>(null);
   $effect(() => {
     const kind = (project.type ?? "").toLowerCase();
     api
       .siteTools(kind)
-      .then((t) => (packTools = t.tools.length || t.forms.length ? t : null))
+      .then((t) => (packTools = t.tools.length || t.forms.length || t.actions.length || t.installs.length ? t : null))
       .catch(() => (packTools = null));
   });
   let menu = $state<HTMLDivElement>();
@@ -286,8 +286,7 @@
   {#if showTools && packTools}
     <SiteToolsDialog
       {project}
-      tools={packTools.tools}
-      forms={packTools.forms}
+      view={packTools}
       canLogin={loginTypes.includes((project.type ?? "").toLowerCase())}
       onClose={() => (showTools = false)}
     />

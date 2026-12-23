@@ -83,6 +83,115 @@ if [ "$(uname)" = "Darwin" ]; then
 fi
 "#;
 
+/// Windows: the same idea as a scheduled task that runs with the person's
+/// full rights (set up once, with one permission prompt). Portside writes
+/// the request to a file in its own data folder and starts the task; the
+/// task's script, in an admin-only folder, checks every host name and only
+/// adds or removes Portside's own lines.
+pub const WIN_TASK: &str = r"Portside\HostsHelper";
+pub const WIN_DIR: &str = r"C:\ProgramData\Portside";
+pub const WIN_SCRIPT: &str = r"C:\ProgramData\Portside\hosts-helper.ps1";
+
+pub const WIN_HELPER_SCRIPT: &str = r#"# Portside: adds or removes "127.0.0.1 <host> # added by Portside" in the hosts file.
+$ErrorActionPreference = 'Stop'
+$request = Join-Path $env:LOCALAPPDATA 'Portside\hosts-request.txt'
+$done = Join-Path $env:LOCALAPPDATA 'Portside\hosts-done.txt'
+if (-not (Test-Path -LiteralPath $request)) { exit 0 }
+$hostsFile = Join-Path $env:windir 'System32\drivers\etc\hosts'
+$lines = @(Get-Content -LiteralPath $hostsFile -ErrorAction SilentlyContinue)
+$result = 'ok'
+foreach ($entry in @(Get-Content -LiteralPath $request -TotalCount 100)) {
+  $parts = $entry.Trim().Split(' ')
+  if ($parts.Count -ne 2) { $result = 'bad'; continue }
+  $action = $parts[0]; $h = $parts[1]
+  if ($h.Length -gt 253 -or $h -cnotmatch '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$') { $result = 'bad'; continue }
+  $line = "127.0.0.1 $h # added by Portside"
+  if ($action -eq 'add') {
+    if ($lines -notcontains $line) { $lines += $line }
+  } elseif ($action -eq 'remove') {
+    $lines = @($lines | Where-Object { $_ -ne $line })
+  } else { $result = 'bad' }
+}
+Set-Content -LiteralPath $hostsFile -Value $lines -Encoding ascii
+Remove-Item -LiteralPath $request -Force
+Set-Content -LiteralPath $done -Value $result -Encoding ascii
+"#;
+
+/// Base64, for PowerShell's -EncodedCommand (UTF-16LE text).
+fn encoded_command(script: &str) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> = script
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The elevated PowerShell that sets up the Windows helper: an admin-only
+/// folder with the script, and a task the person can start without a
+/// prompt.
+pub fn win_install_script() -> String {
+    let script_b64 = encoded_command(WIN_HELPER_SCRIPT);
+    format!(
+        r#"$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Force -Path '{WIN_DIR}' | Out-Null
+icacls '{WIN_DIR}' /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+$text = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{script_b64}'))
+Set-Content -LiteralPath '{WIN_SCRIPT}' -Value $text -Encoding utf8
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "{WIN_SCRIPT}"'
+$principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskPath '\Portside' -TaskName 'HostsHelper' -Action $action -Principal $principal -Settings $settings -Force | Out-Null
+"#
+    )
+}
+
+fn win_request_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Portside"))
+}
+
+/// Windows: ask the task to add or remove lines, and wait for it.
+async fn win_helper(action: &str, hosts: &[String]) -> bool {
+    let Some(dir) = win_request_dir() else {
+        return false;
+    };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    let done = dir.join("hosts-done.txt");
+    let _ = std::fs::remove_file(&done);
+    let body: String = hosts.iter().map(|h| format!("{action} {h}\r\n")).collect();
+    if std::fs::write(dir.join("hosts-request.txt"), body).is_err() {
+        return false;
+    }
+    let schtasks = Path::new(r"C:\Windows\System32\schtasks.exe");
+    if !matches!(process::capture(schtasks, &["/run", "/tn", WIN_TASK]).await, Ok(o) if o.success) {
+        return false;
+    }
+    for _ in 0..60 {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        if let Ok(r) = std::fs::read_to_string(&done) {
+            let _ = std::fs::remove_file(&done);
+            return r.trim() == "ok";
+        }
+    }
+    false
+}
+
 fn current_user() -> Option<String> {
     let u = std::env::var("USER").ok()?;
     (!u.is_empty()
@@ -94,7 +203,12 @@ fn current_user() -> Option<String> {
 
 /// True when the helper runs without a password.
 pub async fn helper_ready() -> bool {
-    if cfg!(windows) || !Path::new(HELPER).is_file() {
+    if cfg!(windows) {
+        let schtasks = Path::new(r"C:\Windows\System32\schtasks.exe");
+        return Path::new(WIN_SCRIPT).is_file()
+            && matches!(process::capture(schtasks, &["/query", "/tn", WIN_TASK]).await, Ok(o) if o.success);
+    }
+    if !Path::new(HELPER).is_file() {
         return false;
     }
     matches!(
@@ -118,7 +232,28 @@ pub fn install_script(user: &str, helper_tmp: &str) -> String {
 /// Set up the helper (asks for the password once).
 pub async fn install_helper() -> AppResult<String> {
     if cfg!(windows) {
-        return Err(AppError::Fix("Not needed on Windows.".into()));
+        let cmd = format!(
+            "Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile','-EncodedCommand','{}' -Verb RunAs -Wait -WindowStyle Hidden",
+            encoded_command(&win_install_script())
+        );
+        let ps = Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        let out = process::capture(ps, &["-NoProfile", "-Command", &cmd]).await?;
+        if out.success && helper_ready().await {
+            log::info!("hosts helper installed (Windows task)");
+            return Ok("Done. New site addresses won't ask for permission.".into());
+        }
+        if cancelled(&out.stderr) {
+            return Err(AppError::Fix(
+                "Nothing was changed because the permission window was closed.".into(),
+            ));
+        }
+        log::warn!(
+            "installing the Windows hosts helper failed: {}",
+            out.stderr.trim()
+        );
+        return Err(AppError::Fix(
+            "Portside couldn't finish this. Try again, or keep allowing each new address.".into(),
+        ));
     }
     let user = current_user().ok_or_else(|| {
         AppError::Fix("Portside couldn't tell who you are on this computer.".into())
@@ -183,7 +318,12 @@ pub async fn add(hosts: &[String]) -> AppResult<()> {
         )));
     }
     log::info!("adding hosts lines for {}", hosts.join(", "));
-    if helper_ready().await {
+    if cfg!(windows) && helper_ready().await {
+        if win_helper("add", hosts).await {
+            return Ok(());
+        }
+        log::warn!("Windows hosts helper failed; asking for permission instead");
+    } else if helper_ready().await {
         let mut ok = true;
         for h in hosts {
             let out =
@@ -256,6 +396,11 @@ mod tests {
         assert!(s.contains("visudo -cf"));
         assert!(HELPER_SCRIPT.contains("# added by Portside"));
         assert!(HELPER_SCRIPT.contains("*[!a-z0-9.-]*"));
+        assert!(WIN_HELPER_SCRIPT.contains("-cnotmatch"));
+        assert!(win_install_script().contains("-RunLevel Highest"));
+        // "hi" in UTF-16LE is 68 00 69 00.
+        assert_eq!(encoded_command("hi"), "aABpAA==");
+        assert_eq!(encoded_command("abc"), "YQBiAGMA");
     }
 
     #[test]

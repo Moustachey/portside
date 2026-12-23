@@ -1,15 +1,27 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorMessage, type Project, type SiteForm, type SiteTool, type ToolAction, type ToolRow } from "../lib/api";
+  import { open as pickFiles } from "@tauri-apps/plugin-dialog";
+  import {
+    api,
+    errorMessage,
+    type LibraryItem,
+    type Project,
+    type SiteAction,
+    type SiteToolsView,
+    type ToolAction,
+    type ToolRow,
+  } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
 
   let {
     project,
-    tools,
-    forms,
+    view,
     canLogin = false,
     onClose,
-  }: { project: Project; tools: SiteTool[]; forms: SiteForm[]; canLogin?: boolean; onClose: () => void } = $props();
+  }: { project: Project; view: SiteToolsView; canLogin?: boolean; onClose: () => void } = $props();
+  const tools = $derived(view.tools);
+  const forms = $derived(view.forms);
+  let library = $state<LibraryItem[]>([]);
 
   let dialog: HTMLDialogElement;
   let tab = $state("");
@@ -77,6 +89,49 @@
     }
   }
 
+  async function quick(a: SiteAction) {
+    if (a.confirm && !confirm(a.confirm)) return;
+    error = null;
+    try {
+      jobs.add(await api.siteActionRun(project.name, a.id), `${a.label} on ${project.name}`, { project: project.name });
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
+  async function addToLibrary() {
+    const picked = await pickFiles({ multiple: true, directory: false });
+    const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+    if (!paths.length) return;
+    error = null;
+    try {
+      library = await api.libraryAdd(paths);
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
+  async function removeFromLibrary(file: string) {
+    if (!confirm(`Remove ${file} from the Library? Sites it's installed in keep it.`)) return;
+    try {
+      library = await api.libraryRemove(file);
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
+  async function install(file: string, how: string, label: string) {
+    error = null;
+    try {
+      jobs.add(await api.libraryInstall(project.name, file, how), `${label}: ${file} on ${project.name}`, { project: project.name });
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
+  const fits = (file: string, exts: string[]) => exts.some((x) => file.toLowerCase().endsWith(x.toLowerCase()));
+  const size = (b: number) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
   async function act(a: ToolAction, row: ToolRow) {
     if (!tool) return;
     const name = text(row[tool.key]);
@@ -129,7 +184,8 @@
 
   onMount(() => {
     dialog.showModal();
-    pick(tools[0]?.id ?? forms[0]?.id ?? "");
+    pick(view.actions.length ? "quick" : (tools[0]?.id ?? forms[0]?.id ?? (view.installs.length ? "library" : "")));
+    if (view.installs.length) api.libraryList().then((l) => (library = l)).catch(() => {});
     // Refresh the list once a change from here has finished.
     return jobs.whenFinished((job) => {
       if (job.id === waiting) {
@@ -143,16 +199,56 @@
 <dialog bind:this={dialog} onclose={onClose} aria-labelledby="tools-title">
   <h2 id="tools-title">Tools <span class="muted">{project.name}</span></h2>
   <div class="tabs" role="tablist">
+    {#if view.actions.length}
+      <button role="tab" aria-selected={tab === "quick"} class={{ on: tab === "quick" }} onclick={() => pick("quick")}>Quick actions</button>
+    {/if}
     {#each tools as t (t.id)}
       <button role="tab" aria-selected={tab === t.id} class={{ on: tab === t.id }} onclick={() => pick(t.id)}>{t.label}</button>
     {/each}
     {#each forms as f (f.id)}
       <button role="tab" aria-selected={tab === f.id} class={{ on: tab === f.id }} onclick={() => pick(f.id)}>{f.label}</button>
     {/each}
+    {#if view.installs.length}
+      <button role="tab" aria-selected={tab === "library"} class={{ on: tab === "library" }} onclick={() => pick("library")}>Library</button>
+    {/if}
   </div>
   {#if error}<p class="warn" role="alert">{error}</p>{/if}
 
-  {#if tool}
+  {#if tab === "quick"}
+    <ul class="quick">
+      {#each view.actions as a (a.id)}
+        <li>
+          <div>
+            <strong>{a.label}</strong>
+            {#if a.hint}<span class="muted small">{a.hint}</span>{/if}
+          </div>
+          <button class="btn" disabled={busy} onclick={() => quick(a)}>Run</button>
+        </li>
+      {/each}
+    </ul>
+  {:else if tab === "library"}
+    <p class="muted small">Files you keep to install into sites, such as downloaded extensions. They stay on this computer.</p>
+    <div class="table-wrap">
+      <table>
+        <tbody>
+          {#each library as item (item.name)}
+            <tr>
+              <td class="selectable mono">{item.name} <span class="muted">{size(item.bytes)}</span></td>
+              <td class="acts">
+                {#each view.installs.filter((d) => fits(item.name, d.extensions)) as d (d.id)}
+                  <button class="btn small-btn" disabled={busy} onclick={() => install(item.name, d.id, d.label)}>{d.label}</button>
+                {/each}
+                <button class="btn small-btn" onclick={() => removeFromLibrary(item.name)}>Remove</button>
+              </td>
+            </tr>
+          {:else}
+            <tr><td class="muted">The Library is empty.</td></tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    <div class="bar end"><button class="btn" onclick={addToLibrary}>Add files…</button></div>
+  {:else if tool}
     {#if tool.hint}<p class="muted small">{tool.hint}</p>{/if}
     {#if !running}
       <p class="muted">Start the site to see this.</p>
@@ -314,6 +410,23 @@
     position: sticky;
     top: 0;
     background: var(--ps-surface-2);
+  }
+  .quick {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .quick li {
+    display: flex;
+    align-items: center;
+    gap: var(--ps-space-3);
+    padding: var(--ps-space-2) 0;
+    border-bottom: 1px solid var(--ps-border);
+  }
+  .quick li div {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
   }
   .acts {
     text-align: right;

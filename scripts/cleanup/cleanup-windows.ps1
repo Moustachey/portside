@@ -161,5 +161,24 @@ if ($ours) {
   }
 }
 
+# The hosts helper: a scheduled task and its admin-only folder.
+$helperDir = "$env:ProgramData\Portside"
+$hasTask = $null -ne (Get-ScheduledTask -TaskPath '\Portside\' -TaskName 'HostsHelper' -ErrorAction SilentlyContinue)
+if ($hasTask -or (Test-Path $helperDir)) {
+  Say "  remove the hosts helper (scheduled task \Portside\HostsHelper and $helperDir; Windows asks for permission)"
+  if (-not $DryRun) {
+    $cmd = "Unregister-ScheduledTask -TaskPath '\Portside\' -TaskName 'HostsHelper' -Confirm:`$false -ErrorAction SilentlyContinue; Remove-Item -LiteralPath '$helperDir' -Recurse -Force -ErrorAction SilentlyContinue; `$s = New-Object -ComObject Schedule.Service; `$s.Connect(); try { `$s.GetFolder('\').DeleteFolder('Portside', 0) } catch {}"
+    Start-Process powershell.exe -ArgumentList '-NoProfile', '-Command', $cmd -Verb RunAs -Wait
+  }
+}
+$requestDir = "$env:LOCALAPPDATA\Portside"
+foreach ($f in @("hosts-request.txt", "hosts-done.txt")) {
+  $p = Join-Path $requestDir $f
+  if (Test-Path $p) { Say "  remove $p"; if (-not $DryRun) { Remove-Item -LiteralPath $p -Force } }
+}
+if ((Test-Path $requestDir) -and -not (Get-ChildItem $requestDir -Force)) {
+  if (-not $DryRun) { Remove-Item -LiteralPath $requestDir -Force }
+}
+
 Say ""
 Say "Done. Not touched: ~\.ddev and your own DDEV projects, Docker, WSL, Docker images."

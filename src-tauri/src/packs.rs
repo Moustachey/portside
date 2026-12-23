@@ -141,6 +141,13 @@ pub struct Manifest {
     /// Forms with a preview for existing sites, per DDEV project type.
     #[serde(default)]
     pub site_forms: BTreeMap<String, Vec<SiteFormDef>>,
+    /// One-click actions for existing sites, per DDEV project type.
+    #[serde(default)]
+    pub site_actions: BTreeMap<String, Vec<SiteActionDef>>,
+    /// Ways to install a file from Portside's Library (for example a
+    /// downloaded extension) into a site, per DDEV project type.
+    #[serde(default)]
+    pub library_install: BTreeMap<String, Vec<LibraryInstallDef>>,
     /// Other local development apps to copy sites from.
     #[serde(default)]
     pub import_sources: Vec<ImportSourceDef>,
@@ -169,6 +176,33 @@ pub struct ImportSourceDef {
     /// site's main address.
     #[serde(default)]
     pub after: Vec<Vec<String>>,
+}
+
+/// A one-click action: one or more commands run in order.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SiteActionDef {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+    pub steps: Vec<Vec<String>>,
+    #[serde(default)]
+    pub confirm: String,
+    #[serde(default)]
+    pub snapshot_first: bool,
+}
+
+/// Install a Library file: `{file}` is its path inside the site's web
+/// container.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LibraryInstallDef {
+    pub id: String,
+    pub label: String,
+    pub args: Vec<String>,
+    /// File endings this works for, e.g. [".zip"].
+    pub extensions: Vec<String>,
 }
 
 /// A site found in another app's folder.
@@ -572,6 +606,26 @@ pub fn site_tools(
     (tools, forms)
 }
 
+/// One-click actions and Library installs (from switched-on Packs) for a
+/// DDEV project type.
+pub fn site_actions(
+    user_dir: Option<&Path>,
+    enabled: &[String],
+    kind: &str,
+) -> (Vec<SiteActionDef>, Vec<LibraryInstallDef>) {
+    let mut actions = Vec::new();
+    let mut installs = Vec::new();
+    for mut m in list(user_dir, enabled)
+        .into_iter()
+        .filter(|p| p.enabled && p.problems.is_empty())
+        .filter_map(|p| p.manifest)
+    {
+        actions.extend(m.site_actions.remove(kind).unwrap_or_default());
+        installs.extend(m.library_install.remove(kind).unwrap_or_default());
+    }
+    (actions, installs)
+}
+
 /// Settings from switched-on Packs for a DDEV project type.
 pub fn site_settings(
     user_dir: Option<&Path>,
@@ -897,6 +951,33 @@ pub fn check(text: &str, folder: &str) -> (Option<Manifest>, Vec<String>) {
             }
         }
     }
+    for (kind, defs) in &manifest.site_actions {
+        for a in defs {
+            if !valid_id(&a.id)
+                || a.steps.is_empty()
+                || !a.steps.iter().all(|st| cmd_ok(st))
+                || !run_ddev
+            {
+                problems.push(format!("siteActions \"{kind}\" \"{}\": needs an id, steps with allowed commands and \"run-ddev\".", a.id));
+            }
+        }
+    }
+    for (kind, defs) in &manifest.library_install {
+        for d in defs {
+            let ext_ok = !d.extensions.is_empty()
+                && d.extensions
+                    .iter()
+                    .all(|e| e.starts_with('.') && e.len() <= 10);
+            if !valid_id(&d.id)
+                || !cmd_ok(&d.args)
+                || !d.args.iter().any(|a| a.contains("{file}"))
+                || !ext_ok
+                || !run_ddev
+            {
+                problems.push(format!("libraryInstall \"{kind}\" \"{}\": needs an id, extensions, an allowed command using {{file}} and \"run-ddev\".", d.id));
+            }
+        }
+    }
     for src in &manifest.import_sources {
         let who = format!("importSources \"{}\"", src.id);
         let folder_ok = src.folder.strip_prefix("~/").is_some_and(safe_relative);
@@ -1101,6 +1182,17 @@ mod tests {
         assert_eq!(debug.current("1\n"), "on");
         assert_eq!(debug.current(""), "off");
         assert!(debug.apply_for("on").contains(&"true".to_string()));
+    }
+
+    #[test]
+    fn actions_and_library_come_from_the_pack() {
+        let on = vec!["wordpress".to_string()];
+        let (actions, installs) = site_actions(None, &on, "wordpress");
+        assert!(actions
+            .iter()
+            .any(|a| a.id == "update-all" && a.snapshot_first));
+        assert!(installs.iter().any(|i| i.id == "plugin"));
+        assert!(site_actions(None, &[], "wordpress").0.is_empty());
     }
 
     #[test]

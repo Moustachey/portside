@@ -179,6 +179,22 @@ pub async fn run_action(
     project: Option<String>,
 ) -> AppResult<JobStarted> {
     let bin = ddev_binary(&state)?;
+    // Optional: a database snapshot before stopping one site.
+    if let (Action::Stop, Some(name), true) =
+        (action, &project, current_settings(&state).snapshot_on_stop)
+    {
+        if let Ok((p, dir)) = site_folder(&bin, name).await {
+            if p.status.to_lowercase().starts_with("running") {
+                prune_auto_snapshots(&app, &state, name, &dir);
+                let snap = format!("{name}_before-stop_{}", crate::dbtools::now_secs());
+                let steps = vec![
+                    ddev::Step::new(&["snapshot", &format!("--name={snap}")]).in_dir(&dir),
+                    ddev::Step::new(&["stop"]).in_dir(&dir),
+                ];
+                return start_job(&app, bin, steps);
+            }
+        }
+    }
     let args = sandboxed(action.args(project.as_deref())?);
     ddev::spawn_job(&app, bin, args)
 }
@@ -1552,6 +1568,8 @@ pub fn list_subfolders(parent: String) -> Vec<String> {
 pub struct SiteToolsView {
     tools: Vec<packs::SiteToolDef>,
     forms: Vec<packs::SiteFormDef>,
+    actions: Vec<packs::SiteActionDef>,
+    installs: Vec<packs::LibraryInstallDef>,
 }
 
 fn tools_for(
@@ -1574,7 +1592,17 @@ pub fn site_tools(
     kind: String,
 ) -> AppResult<SiteToolsView> {
     let (tools, forms) = tools_for(&app, &state, &kind)?;
-    Ok(SiteToolsView { tools, forms })
+    let (actions, installs) = packs::site_actions(
+        Some(&packs_dir(&app)?),
+        &current_settings(&state).enabled_packs,
+        &kind.to_lowercase(),
+    );
+    Ok(SiteToolsView {
+        tools,
+        forms,
+        actions,
+        installs,
+    })
 }
 
 async fn run_in_site(
@@ -3156,4 +3184,133 @@ pub async fn git_link_remote(
     log::info!("{name}: git remote linked");
     let out = crate::git::run(&git, &dir, &["push", "-u", "origin", "HEAD"], 180).await?;
     Ok(ddev::first_line(&out))
+}
+
+/// Run a one-click action from a Pack (a snapshot first when it asks).
+#[tauri::command]
+pub async fn site_action_run(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    action: String,
+) -> AppResult<JobStarted> {
+    sandbox_allows(&app, &name, "changed")?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let (actions, _) = packs::site_actions(
+        Some(&packs_dir(&app)?),
+        &current_settings(&state).enabled_packs,
+        &project.project_type.to_lowercase(),
+    );
+    let def = actions
+        .into_iter()
+        .find(|a| a.id == action)
+        .ok_or_else(|| {
+            AppError::InvalidSettings("That action isn't available for this site.".into())
+        })?;
+    let mut steps = vec![ddev::Step::new(&["start", "-y"]).in_dir(&dir)];
+    if def.snapshot_first {
+        prune_auto_snapshots(&app, &state, &name, &dir);
+        let snap = format!("{name}_before-{}_{}", def.id, crate::dbtools::now_secs());
+        steps.push(ddev::Step::new(&["snapshot", &format!("--name={snap}")]).in_dir(&dir));
+    }
+    for st in &def.steps {
+        let refs: Vec<&str> = st.iter().map(String::as_str).collect();
+        steps.push(ddev::Step::new(&refs).in_dir(&dir));
+    }
+    log::info!("{name}: {}", def.id);
+    start_job(&app, bin, steps)
+}
+
+#[tauri::command]
+pub fn library_list(app: AppHandle) -> AppResult<Vec<crate::library::Item>> {
+    Ok(crate::library::Library::new(&app.path().app_data_dir()?).list())
+}
+
+/// Copy files into the Library. Returns the Library's new list.
+#[tauri::command]
+pub async fn library_add(
+    app: AppHandle,
+    paths: Vec<String>,
+) -> AppResult<Vec<crate::library::Item>> {
+    let lib = crate::library::Library::new(&app.path().app_data_dir()?);
+    tauri::async_runtime::spawn_blocking(move || {
+        for p in &paths {
+            lib.add(std::path::Path::new(p))?;
+        }
+        Ok(lib.list())
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))?
+}
+
+#[tauri::command]
+pub fn library_remove(app: AppHandle, file: String) -> AppResult<Vec<crate::library::Item>> {
+    let lib = crate::library::Library::new(&app.path().app_data_dir()?);
+    lib.remove(&file)?;
+    Ok(lib.list())
+}
+
+/// Install a Library file into a site the way a Pack says. The file is
+/// copied into the site folder, installed, then removed from the site.
+#[tauri::command]
+pub async fn library_install(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    file: String,
+    install: String,
+) -> AppResult<JobStarted> {
+    sandbox_allows(&app, &name, "changed")?;
+    let source = crate::library::Library::new(&app.path().app_data_dir()?).path(&file)?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let (_, installs) = packs::site_actions(
+        Some(&packs_dir(&app)?),
+        &current_settings(&state).enabled_packs,
+        &project.project_type.to_lowercase(),
+    );
+    let def = installs
+        .into_iter()
+        .find(|d| d.id == install)
+        .ok_or_else(|| {
+            AppError::InvalidSettings(
+                "That way of installing isn't available for this site.".into(),
+            )
+        })?;
+    let lower = file.to_lowercase();
+    if !def
+        .extensions
+        .iter()
+        .any(|e| lower.ends_with(&e.to_lowercase()))
+    {
+        return Err(AppError::InvalidSettings(format!(
+            "{} needs a {} file.",
+            def.label,
+            def.extensions.join(" or ")
+        )));
+    }
+    let folder = dir.join(crate::library::SITE_DIR);
+    std::fs::create_dir_all(&folder)?;
+    std::fs::copy(&source, folder.join(&file))?;
+    let inside = format!("/var/www/html/{}/{file}", crate::library::SITE_DIR);
+    let args: Vec<String> = def
+        .args
+        .iter()
+        .map(|a| a.replace("{file}", &inside))
+        .collect();
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut steps = vec![ddev::Step::new(&["start", "-y"]).in_dir(&dir)];
+    // With Mutagen file syncing (common on macOS), make sure the container
+    // has the file before installing it.
+    if let Ok(out) = crate::process::capture_ddev(&bin, &["describe", "-j", &name]).await {
+        if out.stdout.contains("\"mutagen_enabled\":true") {
+            steps.push(ddev::Step::new(&["mutagen", "sync"]).in_dir(&dir));
+        }
+    }
+    steps.push(ddev::Step::new(&refs).in_dir(&dir));
+    let cleanup = format!("rm -rf /var/www/html/{}", crate::library::SITE_DIR);
+    steps.push(ddev::Step::new(&["exec", &cleanup]).in_dir(&dir));
+    log::info!("{name}: installing {file} ({})", def.id);
+    start_job(&app, bin, steps)
 }

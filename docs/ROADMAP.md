@@ -57,6 +57,10 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Set up step debugging in PhpStorm with one click
 - [x] Link a site's Git repository to a remote and push
 - [x] Packs can copy sites from other local development apps into DDEV (the original is never changed)
+- [x] Windows: allow new site addresses once, instead of a permission prompt for each site
+- [x] Optional snapshot when stopping a site
+- [x] Library: keep files (such as downloaded extensions) and install them into sites, where a Pack supports it
+- [x] Packs can add one-click actions for existing sites
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next

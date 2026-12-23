@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "wordpress",
   "name": "WordPress Pack",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Adds a one-click WordPress starter (downloaded and installed, with an admin login Portside remembers) and an Admin button that logs you in with one click.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/wordpress",
@@ -517,5 +517,104 @@
         ]
       ]
     }
-  ]
+  ],
+  "siteActions": {
+    "wordpress": [
+      {
+        "id": "update-all",
+        "label": "Update everything",
+        "hint": "WordPress, then all plugins and themes. A database snapshot is taken first.",
+        "steps": [
+          [
+            "wp",
+            "core",
+            "update"
+          ],
+          [
+            "wp",
+            "core",
+            "update-db"
+          ],
+          [
+            "wp",
+            "plugin",
+            "update",
+            "--all"
+          ],
+          [
+            "wp",
+            "theme",
+            "update",
+            "--all"
+          ]
+        ],
+        "confirm": "Update WordPress, all plugins and all themes on this site?",
+        "snapshotFirst": true
+      },
+      {
+        "id": "flush-cache",
+        "label": "Clear caches",
+        "hint": "Clears the object cache and expired transients.",
+        "steps": [
+          [
+            "wp",
+            "cache",
+            "flush"
+          ],
+          [
+            "wp",
+            "transient",
+            "delete",
+            "--expired"
+          ]
+        ]
+      },
+      {
+        "id": "flush-rewrites",
+        "label": "Refresh permalinks",
+        "hint": "Rebuilds the address rules, for example when pages show \"not found\".",
+        "steps": [
+          [
+            "wp",
+            "rewrite",
+            "flush",
+            "--hard"
+          ]
+        ]
+      }
+    ]
+  },
+  "libraryInstall": {
+    "wordpress": [
+      {
+        "id": "plugin",
+        "label": "Install as plugin",
+        "args": [
+          "wp",
+          "plugin",
+          "install",
+          "{file}",
+          "--activate",
+          "--force"
+        ],
+        "extensions": [
+          ".zip"
+        ]
+      },
+      {
+        "id": "theme",
+        "label": "Install as theme",
+        "args": [
+          "wp",
+          "theme",
+          "install",
+          "{file}",
+          "--force"
+        ],
+        "extensions": [
+          ".zip"
+        ]
+      }
+    ]
+  }
 }

@@ -38,6 +38,8 @@ export interface Settings {
   customCss: string;
   /** Automatic "before" snapshots kept per site; 0 keeps them all. */
   keepAutoSnapshots: number;
+  /** Take a database snapshot when stopping a site. */
+  snapshotOnStop: boolean;
 }
 
 export interface DiskUse {
@@ -382,6 +384,29 @@ export interface SiteForm {
   snapshotFirst: boolean;
 }
 export type ToolRow = Record<string, unknown>;
+export interface SiteAction {
+  id: string;
+  label: string;
+  hint: string;
+  confirm: string;
+  snapshotFirst: boolean;
+}
+export interface LibraryInstall {
+  id: string;
+  label: string;
+  extensions: string[];
+}
+export interface LibraryItem {
+  name: string;
+  bytes: number;
+  added: number;
+}
+export interface SiteToolsView {
+  tools: SiteTool[];
+  forms: SiteForm[];
+  actions: SiteAction[];
+  installs: LibraryInstall[];
+}
 
 export interface PhpLimits {
   memoryLimit: string;
@@ -549,7 +574,12 @@ export const api = {
   adminLoginTypes: () => invoke<string[]>("admin_login_types"),
   /** Log in as the saved admin, or as `user` ("Log in as"). */
   adminLogin: (name: string, user?: string) => invoke<string>("admin_login", { name, user: user ?? null }),
-  siteTools: (kind: string) => invoke<{ tools: SiteTool[]; forms: SiteForm[] }>("site_tools", { kind }),
+  siteTools: (kind: string) => invoke<SiteToolsView>("site_tools", { kind }),
+  siteActionRun: (name: string, action: string) => invoke<JobStarted>("site_action_run", { name, action }),
+  libraryList: () => invoke<LibraryItem[]>("library_list"),
+  libraryAdd: (paths: string[]) => invoke<LibraryItem[]>("library_add", { paths }),
+  libraryRemove: (file: string) => invoke<LibraryItem[]>("library_remove", { file }),
+  libraryInstall: (name: string, file: string, install: string) => invoke<JobStarted>("library_install", { name, file, install }),
   siteToolRows: (name: string, tool: string) => invoke<ToolRow[]>("site_tool_rows", { name, tool }),
   siteToolRun: (name: string, tool: string, action: string, row: ToolRow | null, input: string | null) =>
     invoke<JobStarted>("site_tool_run", { name, tool, action, row, input }),

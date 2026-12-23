@@ -164,10 +164,10 @@
   let helperBusy = $state(false);
 
   // An ending other than ddev.site needs a hosts line for every new site.
-  // Ask once now (macOS and Linux) so new sites never ask again.
+  // Ask once now so new sites never ask again.
   async function continuePrefs() {
     prefsChosen = true;
-    if (cleanDomain && cleanDomain !== "ddev.site" && os !== "windows") {
+    if (cleanDomain && cleanDomain !== "ddev.site") {
       helperBusy = true;
       try {
         await api.applyFix("install-hosts-helper");
@@ -472,7 +472,7 @@
         <label class="pref">
           <strong>Address ending for new sites</strong>
           <span class="address"><span class="mono">my-site.</span><input class="mono" bind:value={domain} placeholder="ddev.site" spellcheck="false" autocomplete="off" /></span>
-          <span class="muted small">ddev.site works straight away. Others (like local or test) ask for your password once, now{os === "windows" ? ", and again for each new site" : ""}.</span>
+          <span class="muted small">ddev.site works straight away. Others (like local or test) ask for your {os === "windows" ? "permission" : "password"} once, now.</span>
         </label>
         <div class="pair">
           <label class="pref">
@@ -506,7 +506,7 @@
       <div class="buttons">
         <button class="btn btn-ghost" onclick={() => (step = 3)}>Back</button>
         <button class="btn" onclick={() => ((prefsChosen = false), next())}>Skip, use defaults</button>
-        <button class="btn btn-primary" disabled={!domainOk || helperBusy} onclick={continuePrefs}>{helperBusy ? "Waiting for your password…" : "Continue"}</button>
+        <button class="btn btn-primary" disabled={!domainOk || helperBusy} onclick={continuePrefs}>{helperBusy ? (os === "windows" ? "Waiting for your permission…" : "Waiting for your password…") : "Continue"}</button>
       </div>
     {:else}
       <h1>{essentialsOk ? "You're all set" : "Almost there"}</h1>

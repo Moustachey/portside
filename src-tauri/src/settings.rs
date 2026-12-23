@@ -91,6 +91,8 @@ pub struct Settings {
     /// How many of Portside's automatic "before" snapshots to keep per
     /// site. 0 keeps them all (the default).
     pub keep_auto_snapshots: u32,
+    /// Take a database snapshot when stopping a site (off by default).
+    pub snapshot_on_stop: bool,
 }
 
 /// Accent colours Portside ships (see tokens.css).
@@ -121,6 +123,7 @@ impl Default for Settings {
             accent: "blue".into(),
             custom_css: String::new(),
             keep_auto_snapshots: 0,
+            snapshot_on_stop: false,
         }
     }
 }

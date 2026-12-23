@@ -274,14 +274,14 @@
           const v = e.currentTarget.value.trim().toLowerCase().replace(/^\.+/, "");
           update({ siteDomain: v && v !== "ddev.site" ? v : null });
           // Ask once now, so new sites with this ending don't ask each time.
-          if (v && v !== "ddev.site" && info.os !== "windows") api.applyFix("install-hosts-helper").catch(() => {});
+          if (v && v !== "ddev.site") api.applyFix("install-hosts-helper").catch(() => {});
         }}
       />
     </label>
     <p class="hint muted">
       New sites get addresses like my-site.{settings.siteDomain || "ddev.site"}. Leave empty for ddev.site, which works
-      without changes to your computer. Other endings (for example local or test) are added to your computer with your
-      password. Existing sites keep their addresses, and you can still change the ending for each new site.
+      without changes to your computer. Other endings (for example local or test) are added to your computer after you allow it
+      once. Existing sites keep their addresses, and you can still change the ending for each new site.
     </p>
   </section>
 
@@ -301,6 +301,10 @@
       Portside takes a snapshot of the database before a restore, an import or a bigger change. When a new one is taken,
       older automatic ones past this number are deleted. Snapshots you take yourself are never deleted.
     </p>
+    <label class="check">
+      <input type="checkbox" checked={settings.snapshotOnStop} onchange={(e) => update({ snapshotOnStop: e.currentTarget.checked })} />
+      <span>Take a snapshot when I stop a site <span class="muted">(stopping takes a little longer)</span></span>
+    </label>
   </section>
 
   <section class="card pad">

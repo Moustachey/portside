@@ -38,6 +38,8 @@ Each Pack is a folder with a `pack.json` at its root:
 | `adminLogin` | Optional. One-click admin login per DDEV project type (see below). |
 | `siteSettings` | Optional. Settings for existing sites per DDEV project type, shown in Site settings (see below). |
 | `siteTools` | Optional. Lists with actions for existing sites per DDEV project type, shown under Tools (see below). |
+| `siteActions` | Optional. One-click actions for existing sites per DDEV project type, shown under Tools (see below). |
+| `libraryInstall` | Optional. Ways to install a file from the Library into a site per DDEV project type (see below). |
 | `importSources` | Optional. Other local development apps whose sites can be copied into new DDEV sites (see below). |
 | `siteForms` | Optional. Small forms with a preview for existing sites per DDEV project type, shown under Tools (see below). |
 
@@ -133,6 +135,23 @@ Values from rows and text boxes can't contain spaces or start with `-`, so they 
 Lists, tools and forms need `run-ddev`, and their commands follow the same rules as admin login commands. Changes
 run as jobs, with a "Copy as DDEV command".
 
+### Quick actions and the Library
+
+`siteActions` adds one-click actions under Tools > Quick actions. Each runs its `steps` (commands, in order) after
+starting the site, with an optional `confirm` question and `snapshotFirst`.
+
+`libraryInstall` lets people install files from Portside's Library (files they keep on their computer, such as
+downloaded extensions) into a site. `{file}` in `args` is the file's path inside the web container; `extensions`
+says which files it works for. Portside copies the file into the site, runs the command, then removes the copy.
+
+```json
+"siteActions": { "example": [{ "id": "clear-cache", "label": "Clear caches", "steps": [["console", "cache:clear"]] }] },
+"libraryInstall": { "example": [{ "id": "module", "label": "Install as module",
+                                  "args": ["console", "module:install", "{file}"], "extensions": [".zip"] }] }
+```
+
+Both need `run-ddev`, and their commands follow the same rules as admin login commands.
+
 ### Copy sites from other apps
 
 `importSources` adds "From <label>" to the New site window. Portside looks in `folder` (starting with `~/`, the home
@@ -178,7 +197,8 @@ Where Portside looks:
 
 - **Built-in Packs**: folders here in `packs/`, compiled into the app. Current: `hello` (sample), `laravel` and `wordpress`. Each adds a one-click starter; the `wordpress` Pack also adds an Admin button with one-click login, site settings
   (core version, debug mode, maintenance mode), lists of plugins, themes and users, a tool to replace an address
-  everywhere in the database, and copying sites from the Local app.
+  everywhere in the database, copying sites from the Local app, quick actions (update everything, clear caches, refresh permalinks), and
+  installing plugin or theme files from the Library.
 - **Your own Packs**: `packs/<id>/pack.json` inside Portside's data folder (see Settings > Packs).
 
 Packs are data only: Portside runs their steps itself and never loads code from a Pack into the app. Pack tools appear as lists and forms in the app; Packs never add their own screens or code.
