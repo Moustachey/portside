@@ -6,6 +6,7 @@
 //! machine, or a Linux account that isn't allowed to use Docker. Each check
 //! says what to do in plain steps, with a fix button where the OS allows it.
 
+#[cfg_attr(target_os = "macos", allow(unused_imports))]
 use crate::doctor::{Check, FixId, Level};
 #[allow(unused_imports)]
 use crate::{paths, process};

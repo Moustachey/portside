@@ -21,6 +21,7 @@
     loginTypes = [],
     onPacksChanged,
     creating = $bindable(false),
+    adding = $bindable(false),
     sandbox = false,
   }: {
     projects: Project[];
@@ -34,6 +35,7 @@
     loginTypes?: string[];
     onPacksChanged: () => void;
     creating?: boolean;
+    adding?: boolean;
     sandbox?: boolean;
   } = $props();
 
@@ -56,6 +58,14 @@
       scanning = false;
     }
   }
+
+  // "Add folder…" from the command palette.
+  $effect(() => {
+    if (adding) {
+      adding = false;
+      addFolder();
+    }
+  });
 
   async function copyPassword() {
     if (!newLogin) return;

@@ -11,6 +11,9 @@
   import Health from "./views/Health.svelte";
   import Setup from "./views/Setup.svelte";
   import SettingsView from "./views/Settings.svelte";
+  import CommandPalette from "./components/CommandPalette.svelte";
+  import type { Command } from "./lib/palette";
+  import { copyText } from "./lib/clipboard";
 
   type View = "sites" | "health" | "settings";
   let view = $state<View>("sites");
@@ -27,6 +30,83 @@
   let adminLinks = $state<Record<string, string>>({});
   let loginTypes = $state<string[]>([]);
   let startCreating = $state(false);
+  let startAdding = $state(false);
+  let paletteOpen = $state(false);
+  const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  const modKey = isMac ? "⌘" : "Ctrl+";
+
+  /** Run a site action from the palette, as the site card would. */
+  async function siteAction(p: Project, action: Action, title: string) {
+    try {
+      jobs.add(await api.runAction(action, p.name), `${title} ${p.name}`, { action, project: p.name });
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  }
+
+  async function attempt(fn: () => Promise<unknown>) {
+    try {
+      await fn();
+    } catch (e) {
+      showError(errorMessage(e));
+    }
+  }
+
+  const commands = $derived.by((): Command[] => {
+    const go = (v: View) => () => (view = v);
+    const list: Command[] = [
+      { id: "go-sites", label: "Sites", hint: "Go to", run: go("sites") },
+      { id: "go-health", label: "Health", hint: "Go to", keywords: "doctor problems fix", run: go("health") },
+      { id: "go-settings", label: "Settings", hint: "Go to", keywords: "preferences browser editor", run: go("settings") },
+      { id: "new-site", label: "New site", keywords: "create", run: () => ((view = "sites"), (startCreating = true)) },
+      { id: "add-folder", label: "Add folder…", keywords: "existing import", run: () => ((view = "sites"), (startAdding = true)) },
+      { id: "refresh", label: "Refresh sites", run: () => refresh() },
+      { id: "start-all", label: "Start all sites", run: () => globalAction("start-all") },
+      { id: "stop-all", label: "Stop all sites", run: () => globalAction("stop-all") },
+    ];
+    for (const p of projects) {
+      const running = p.status.toLowerCase().startsWith("running");
+      const url = p.primary_url || p.httpsurl || p.httpurl;
+      if (running) {
+        if (url) list.push({ id: `open-${p.name}`, label: "Open site", hint: p.name, keywords: "browser", run: () => attempt(() => api.openSiteUrl(url)) });
+        list.push({ id: `stop-${p.name}`, label: "Stop", hint: p.name, run: () => siteAction(p, "stop", "Stopping") });
+        list.push({ id: `restart-${p.name}`, label: "Restart", hint: p.name, run: () => siteAction(p, "restart", "Restarting") });
+      } else {
+        list.push({ id: `start-${p.name}`, label: "Start", hint: p.name, run: () => siteAction(p, "start", "Starting") });
+      }
+      list.push({ id: `folder-${p.name}`, label: "Open folder", hint: p.name, keywords: "files finder explorer", run: () => attempt(() => api.openProjectFolder(p.name)) });
+      list.push({ id: `editor-${p.name}`, label: "Open in editor", hint: p.name, keywords: "code", run: () => attempt(() => api.openInEditor(p.name)) });
+      if (url)
+        list.push({
+          id: `copy-${p.name}`,
+          label: "Copy address",
+          hint: p.name,
+          keywords: "url link",
+          run: async () => {
+            if (await copyText(url)) toast = `Copied ${url}`;
+          },
+        });
+    }
+    return list;
+  });
+
+  /** Keyboard shortcuts: palette, new site, and the three pages. */
+  function shortcuts(e: KeyboardEvent) {
+    if (!(isMac ? e.metaKey : e.ctrlKey) || e.altKey || !settings?.onboarded) return;
+    const key = e.key.toLowerCase();
+    const pages: Record<string, View> = { "1": "sites", "2": "health", "3": "settings", ",": "settings" };
+    if (key === "k") {
+      e.preventDefault();
+      paletteOpen = !paletteOpen;
+    } else if (key === "n" && !e.shiftKey) {
+      e.preventDefault();
+      view = "sites";
+      startCreating = true;
+    } else if (pages[key]) {
+      e.preventDefault();
+      view = pages[key];
+    }
+  }
 
   /** Packs add starters and admin links, so reload both when they change. */
   async function packsChanged() {
@@ -178,6 +258,8 @@
   ];
 </script>
 
+<svelte:window onkeydown={shortcuts} />
+
 {#if settings && info && !settings.onboarded}
   <Setup
     {settings}
@@ -211,6 +293,9 @@
         </li>
       {/each}
     </ul>
+    <button class="search" onclick={() => (paletteOpen = true)} title="Find a site or an action">
+      <span>Search</span><kbd>{modKey}K</kbd>
+    </button>
     {#if update}
       <div class="update">
         <p>Version {update.version} is ready.</p>
@@ -235,6 +320,7 @@
         {loginTypes}
         onPacksChanged={packsChanged}
         bind:creating={startCreating}
+        bind:adding={startAdding}
         sandbox={info?.sandbox ?? false}
       />
     {:else if view === "health"}
@@ -245,6 +331,10 @@
   </main>
 
 </div>
+{/if}
+
+{#if paletteOpen}
+  <CommandPalette {commands} onClose={() => (paletteOpen = false)} />
 {/if}
 
 <!-- Outside the layout so messages show during setup too. -->
@@ -321,6 +411,24 @@
     background: var(--ps-accent-soft);
     color: var(--ps-accent);
     font-weight: 600;
+  }
+  .search {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px var(--ps-space-2);
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-surface);
+    color: var(--ps-text-muted);
+    cursor: pointer;
+  }
+  .search:hover {
+    color: var(--ps-text);
+  }
+  kbd {
+    font: inherit;
+    font-size: 11px;
   }
   .update {
     margin-top: auto;

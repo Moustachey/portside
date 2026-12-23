@@ -240,6 +240,71 @@ pub async fn open_project_folder(
         .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
 }
 
+/// Browsers and editors installed on this computer, for Settings.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledApps {
+    browsers: Vec<crate::apps::Installed>,
+    editors: Vec<crate::apps::Installed>,
+}
+
+#[tauri::command]
+pub async fn installed_apps() -> AppResult<InstalledApps> {
+    tauri::async_runtime::spawn_blocking(|| InstalledApps {
+        browsers: crate::apps::installed(crate::apps::BROWSERS),
+        editors: crate::apps::installed(crate::apps::EDITORS),
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
+}
+
+fn opener_error(e: impl std::fmt::Display) -> AppError {
+    log::warn!("couldn't open: {e}");
+    AppError::Fix(
+        "Portside couldn't open that. Check the browser or editor in Settings, then try again."
+            .into(),
+    )
+}
+
+/// Open a site address in the browser chosen in Settings, or the system's
+/// default browser.
+#[tauri::command]
+pub fn open_site_url(app: AppHandle, state: State<SettingsState>, url: String) -> AppResult<()> {
+    if !crate::apps::is_web_url(&url) {
+        return Err(AppError::InvalidSettings(
+            "That isn't a web address.".into(),
+        ));
+    }
+    let choice = current_settings(&state).browser;
+    let with = crate::apps::program_for(crate::apps::BROWSERS, choice.as_deref());
+    app.opener().open_url(url, with).map_err(opener_error)
+}
+
+/// Open a site's folder in the code editor chosen in Settings, or the first
+/// one installed.
+#[tauri::command]
+pub async fn open_in_editor(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<()> {
+    let bin = ddev_binary(&state)?;
+    let project = find_project(&bin, &name).await?;
+    let choice = current_settings(&state).editor;
+    let with = crate::apps::program_for(crate::apps::EDITORS, choice.as_deref())
+        .or_else(|| crate::apps::first_editor().and_then(crate::apps::locate).map(|p| p.to_string_lossy().into_owned()))
+        .ok_or_else(|| {
+            AppError::Fix(
+                "Portside can't find a code editor. Install one (for example Cursor, Visual Studio Code or Zed), or use Folder instead."
+                    .into(),
+            )
+        })?;
+    log::info!("opening {name} in {with}");
+    app.opener()
+        .open_path(project.approot, Some(with))
+        .map_err(opener_error)
+}
+
 fn packs_dir(app: &AppHandle) -> AppResult<PathBuf> {
     Ok(app.path().app_data_dir()?.join("packs"))
 }

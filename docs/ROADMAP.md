@@ -27,6 +27,8 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Rename sites (the database comes along, with a snapshot kept)
 - [x] Remember admin logins in the system keychain (macOS, Windows)
 - [x] One-click admin login for sites Portside created (from Packs)
+- [x] Open sites in the browser you choose (or your default), and open a site in your code editor
+- [x] Command palette (Cmd+K on macOS, Ctrl+K elsewhere) and keyboard shortcuts
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next
@@ -34,7 +36,6 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - Snapshots and restore, database tools, PHP and service settings without editing files
 - Git and environments (local, staging, live) with safe deploys
 - More platform Packs (starters, admin links and tools for popular frameworks and CMSs)
-- Command palette and keyboard shortcuts
 
 ## Later
 

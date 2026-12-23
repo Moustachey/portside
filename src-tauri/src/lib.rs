@@ -1,5 +1,6 @@
 //! Portside: an elegant, cross-platform desktop app for DDEV.
 
+mod apps;
 mod commands;
 mod ddev;
 mod devmode;
@@ -169,6 +170,9 @@ pub fn run() {
             commands::run_action,
             commands::command_preview,
             commands::open_project_folder,
+            commands::installed_apps,
+            commands::open_site_url,
+            commands::open_in_editor,
             commands::rename_site,
             commands::admin_login_types,
             commands::admin_login,

@@ -60,6 +60,12 @@ pub struct Settings {
     /// Folders kept in sync: sites found in them are added by themselves,
     /// and sites whose folder is gone are taken off the list.
     pub watched_folders: Vec<String>,
+    /// Browser for sites (an id from apps.rs). Empty means the system's
+    /// default browser.
+    pub browser: Option<String>,
+    /// Code editor for "Open in editor" (an id from apps.rs). Empty means
+    /// the first one found.
+    pub editor: Option<String>,
 }
 
 impl Default for Settings {
@@ -78,6 +84,8 @@ impl Default for Settings {
             enabled_packs: Vec::new(),
             builtin_engine: false,
             watched_folders: Vec::new(),
+            browser: None,
+            editor: None,
         }
     }
 }
@@ -88,6 +96,13 @@ impl Settings {
         if !self.show_tray_icon && !self.show_in_taskbar {
             return Err(AppError::InvalidSettings(
                 "Portside needs to be visible somewhere: keep either the menu bar/tray icon or the Dock/taskbar icon switched on.".into(),
+            ));
+        }
+        if !crate::apps::valid_choice(crate::apps::BROWSERS, &self.browser)
+            || !crate::apps::valid_choice(crate::apps::EDITORS, &self.editor)
+        {
+            return Err(AppError::InvalidSettings(
+                "Portside doesn't know that browser or editor. Pick one from the list.".into(),
             ));
         }
         Ok(())

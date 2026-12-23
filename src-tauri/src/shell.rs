@@ -65,7 +65,7 @@ pub fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<TrayIcon<R>> 
     {
         // A monochrome template icon adapts to light/dark menu bars.
         let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
-        builder = builder.icon(icon).icon_as_template(true);
+        builder = builder.icon_templated(icon);
     }
     #[cfg(not(target_os = "macos"))]
     if let Some(icon) = app.default_window_icon() {

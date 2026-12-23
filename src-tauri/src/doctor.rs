@@ -84,6 +84,7 @@ impl Check {
             steps: Vec::new(),
         }
     }
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn with_steps(mut self, steps: Vec<String>) -> Self {
         self.steps = steps;
         self

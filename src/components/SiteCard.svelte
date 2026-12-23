@@ -1,6 +1,5 @@
 <script lang="ts">
   import { copyText } from "../lib/clipboard";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, errorMessage, type Action, type Project, type SiteLogin } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
   import StatusBadge from "./StatusBadge.svelte";
@@ -42,10 +41,10 @@
     }
   }
 
-  // Opens in the user's default browser. Never assumes a specific browser.
+  // Opens in the browser chosen in Settings, or the system's default.
   async function open(target: string) {
     try {
-      await openUrl(target);
+      await api.openSiteUrl(target);
     } catch (e) {
       onError(errorMessage(e));
     }
@@ -54,6 +53,14 @@
   async function openFolder() {
     try {
       await api.openProjectFolder(project.name);
+    } catch (e) {
+      onError(errorMessage(e));
+    }
+  }
+
+  async function openEditor() {
+    try {
+      await api.openInEditor(project.name);
     } catch (e) {
       onError(errorMessage(e));
     }
@@ -158,7 +165,7 @@
   </header>
 
   {#if url}
-    <button class="link mono" onclick={() => open(url)} disabled={!running} title="Open in your default browser">
+    <button class="link mono" onclick={() => open(url)} disabled={!running} title="Open in your browser">
       {url}
     </button>
   {/if}
@@ -208,6 +215,7 @@
           <button role="menuitem" onclick={() => choose(() => (showLogs = true))} disabled={!running}>
             Logs…
           </button>
+          <button role="menuitem" onclick={() => choose(openEditor)}>Open in editor</button>
           <button role="menuitem" onclick={() => choose(() => (showRename = true))} disabled={busy}>
             Rename…
           </button>

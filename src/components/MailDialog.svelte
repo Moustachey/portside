@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { openUrl } from "@tauri-apps/plugin-opener";
   import { api, errorMessage, type MailMessage, type MailSummary, type Project } from "../lib/api";
 
   let { project, onClose }: { project: Project; onClose: () => void } = $props();
@@ -97,7 +96,7 @@
         <button class="btn" onclick={() => (confirmClear = true)} disabled={!messages.length}>Delete all…</button>
       {/if}
       {#if webUrl}
-        <button class="btn" onclick={() => openUrl(webUrl)} title="Open the full mail inbox in your default browser">
+        <button class="btn" onclick={() => api.openSiteUrl(webUrl).catch((e) => (error = errorMessage(e)))} title="Open the full mail inbox in your browser">
           Open in browser
         </button>
       {/if}

@@ -20,6 +20,15 @@ export interface Settings {
   builtinEngine: boolean;
   /** Folders kept in sync with the site list. */
   watchedFolders: string[];
+  /** Browser for sites; null means the system's default browser. */
+  browser: string | null;
+  /** Code editor; null means the first one found. */
+  editor: string | null;
+}
+
+export interface InstalledApp {
+  id: string;
+  name: string;
 }
 
 export interface Project {
@@ -230,6 +239,9 @@ export const api = {
   removeSite: (name: string, keepBackup: boolean) => invoke<JobStarted>("remove_site", { name, keepBackup }),
   renameSite: (name: string, newName: string, folder: string, snapshot?: string) =>
     invoke<JobStarted & { snapshot: string }>("rename_site", { name, newName, folder, snapshot: snapshot ?? null }),
+  installedApps: () => invoke<{ browsers: InstalledApp[]; editors: InstalledApp[] }>("installed_apps"),
+  openSiteUrl: (url: string) => invoke<void>("open_site_url", { url }),
+  openInEditor: (name: string) => invoke<void>("open_in_editor", { name }),
   adminLoginTypes: () => invoke<string[]>("admin_login_types"),
   adminLogin: (name: string) => invoke<string>("admin_login", { name }),
   mailList: (name: string) => invoke<Inbox>("mail_list", { name }),

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { copyText } from "../lib/clipboard";
   import { save, open } from "@tauri-apps/plugin-dialog";
-  import { api, errorMessage, type AppInfo, type Settings } from "../lib/api";
+  import { api, errorMessage, type AppInfo, type InstalledApp, type Settings } from "../lib/api";
   import PacksSection from "../components/PacksSection.svelte";
 
   let {
@@ -19,6 +19,10 @@
   } = $props();
 
   let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
+  let apps = $state<{ browsers: InstalledApp[]; editors: InstalledApp[] } | null>(null);
+  $effect(() => {
+    api.installedApps().then((a) => (apps = a)).catch(() => (apps = { browsers: [], editors: [] }));
+  });
   const isMac = $derived(info.os === "macos");
   const trayOk = $derived(info.trayAvailable);
   const trayLabel = $derived(isMac ? "Show Portside in the menu bar" : "Show Portside in the system tray");
@@ -140,6 +144,33 @@
         Quit Portside
       </label>
     </fieldset>
+  </section>
+
+  <section class="card pad">
+    <h2>Browser and editor</h2>
+    <div class="pair">
+      <label class="field">
+        <span class="muted">Open sites in</span>
+        <select value={settings.browser ?? ""} onchange={(e) => update({ browser: e.currentTarget.value || null })}>
+          <option value="">My default browser</option>
+          {#each apps?.browsers ?? [] as b (b.id)}
+            <option value={b.id}>{b.name}</option>
+          {/each}
+        </select>
+      </label>
+      <label class="field">
+        <span class="muted">Open in editor uses</span>
+        <select value={settings.editor ?? ""} onchange={(e) => update({ editor: e.currentTarget.value || null })}>
+          <option value="">The first editor found</option>
+          {#each apps?.editors ?? [] as ed (ed.id)}
+            <option value={ed.id}>{ed.name}</option>
+          {/each}
+        </select>
+      </label>
+    </div>
+    {#if apps && !apps.editors.length}
+      <p class="hint muted">No code editor found. Open in editor works once one is installed, for example Cursor, Visual Studio Code or Zed.</p>
+    {/if}
   </section>
 
   <section class="card pad">
@@ -297,6 +328,19 @@
     display: flex;
     flex-direction: column;
     gap: var(--ps-space-2);
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: var(--ps-space-3);
+  }
+  .field select {
+    padding: 6px 10px;
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-surface);
+    color: var(--ps-text);
+    font: inherit;
   }
   .field input {
     padding: 6px 10px;
