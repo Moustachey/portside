@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-  import { api, errorMessage, type Kit, type SiteLogin, type SiteTemplate, type StarterInfo } from "../lib/api";
+  import { api, errorMessage, type ImportSource, type Kit, type SiteLogin, type SiteTemplate, type StarterInfo } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
 
   let {
@@ -19,6 +19,8 @@
   let kind = $state<SiteTemplate>("php");
   let starters = $state<StarterInfo[]>([]);
   let kits = $state<Kit[]>([]);
+  let sources = $state<ImportSource[]>([]);
+  let fromSite = $state("");
   let parent = $state("");
   let archive = $state("");
   let database = $state("");
@@ -53,7 +55,10 @@
     { id: "backup", label: "From a backup", hint: "Your site's files (.zip, .tar.gz) and its database, if you have one." },
     ...starters.map((st) => ({ id: st.key, label: st.label, hint: st.description, starter: st })),
     ...kits.map((k) => ({ id: `kit:${k.id}`, label: `Kit: ${k.name}`, hint: k.description || `Saved from ${k.fromSite}.` })),
+    ...sources.map((src) => ({ id: `from:${src.id}`, label: `From ${src.label}`, hint: src.hint })),
   ]);
+  const source = $derived(kind.startsWith("from:") ? sources.find((src) => `from:${src.id}` === kind) : undefined);
+  const sourceSite = $derived(source?.sites.find((x) => x.folder === fromSite));
 
   const selected = $derived(kinds.find((k) => k.id === kind));
   const starter = $derived(selected?.starter && selected.starter.available ? selected.starter : undefined);
@@ -86,6 +91,7 @@
     dialog.showModal();
     loadStarters();
     api.listKits().then((k) => (kits = k)).catch(() => {});
+    api.importSources().then((x) => (sources = x)).catch(() => {});
     api.sitesFolder().then(async (p) => {
       parent ||= p;
       sitesRoot = p;
@@ -145,6 +151,21 @@
         const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
         const made = await api.importBackup(finalName, "", null, siteDomain, parent || null, kind.slice(4));
         jobs.add(made.job, `Creating ${finalName} from a Kit`, { project: finalName });
+        onCreated(finalName, null);
+        dialog.close();
+      } catch (e) {
+        error = errorMessage(e);
+      } finally {
+        busy = false;
+      }
+      return;
+    }
+    if (source) {
+      try {
+        if (!sourceSite) throw new Error(`Pick a site from ${source.label}.`);
+        const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
+        const made = await api.importFromSource(source.id, sourceSite.folder, finalName, siteDomain, parent || null);
+        jobs.add(made.job, `Copying ${sourceSite.name} from ${source.label}`, { project: finalName });
         onCreated(finalName, null);
         dialog.close();
       } catch (e) {
@@ -246,6 +267,30 @@
       </div>
       <span class="hint muted mono selectable">{folder || "…"}</span>
     </div>
+
+    {#if source}
+      <label class="field">
+        <span>Site in {source.label}</span>
+        <select
+          value={fromSite}
+          onchange={(e) => {
+            fromSite = e.currentTarget.value;
+            const picked = source.sites.find((x) => x.folder === fromSite);
+            if (picked && !name) name = slug(picked.name);
+          }}
+        >
+          <option value="" disabled>Choose a site…</option>
+          {#each source.sites as x (x.folder)}<option value={x.folder}>{x.name}</option>{/each}
+        </select>
+        {#if sourceSite}
+          <span class="hint muted">
+            {sourceSite.database
+              ? `Database: ${sourceSite.database.split(/[\\/]/).pop()}`
+              : "No saved database found, so the copy starts without one. Stop the site in its app first, then try again."}
+          </span>
+        {/if}
+      </label>
+    {/if}
 
     {#if kind === "backup"}
       <div class="field">

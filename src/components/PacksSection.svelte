@@ -4,6 +4,7 @@
     "run-ddev": "run DDEV commands",
     "read-project-files": "read site files",
     "write-project-files": "change site files",
+    "read-other-apps": "read sites from other apps (to copy them)",
     network: "download from the internet",
   };
   function permissionLabel(p: string) {

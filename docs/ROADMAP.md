@@ -53,11 +53,14 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Keep only the newest automatic snapshots per site (optional)
 - [x] Git for each site: see changes, commit, pull and push, or start a repository
 - [x] Packs can add tools for existing sites: lists with actions (for example extensions and users), on/off settings, and forms with a preview
+- [x] Change a site's database server version (MariaDB, MySQL), with a snapshot first
+- [x] Set up step debugging in PhpStorm with one click
+- [x] Link a site's Git repository to a remote and push
+- [x] Packs can copy sites from other local development apps into DDEV (the original is never changed)
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next
 
-- More site settings without editing files (database version)
 - Environments (local, staging, live) with safe deploys
 - More platform Packs (starters, admin links and tools for popular frameworks and CMSs)
 

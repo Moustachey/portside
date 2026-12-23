@@ -47,15 +47,45 @@
     }
   }
 
-  async function setupDebugging() {
+  let db = $state<{ current: string; choices: string[] } | null>(null);
+  let dbPick = $state("");
+  const dbLabel = (v: string) => {
+    const [t, ver] = v.split(":");
+    return `${t === "mysql" ? "MySQL" : t === "mariadb" ? "MariaDB" : t === "postgres" ? "PostgreSQL" : t} ${ver ?? ""}`.trim();
+  };
+
+  async function changeDatabase() {
+    if (!dbPick || !db || dbPick === db.current) return;
+    if (!confirm(`Move the database of ${project.name} to ${dbLabel(dbPick)}? A snapshot is taken first, so you can go back.`)) return;
     try {
-      const r = await api.setupEditorDebugging(project.name);
+      jobs.add(await api.setDatabaseVersion(project.name, dbPick), `Moving ${project.name} to ${dbLabel(dbPick)}`, {
+        project: project.name,
+      });
+      dialog.close();
+    } catch (err) {
+      error = errorMessage(err);
+    }
+  }
+
+  async function setupDebugging(editor: "vscode" | "phpstorm" = "vscode") {
+    try {
+      const r = await api.setupEditorDebugging(project.name, editor);
+      const start =
+        editor === "phpstorm"
+          ? `In PhpStorm, press "Start Listening for PHP Debug Connections".`
+          : `In your editor, start "Listen for Xdebug (DDEV)" (needs the PHP Debug extension).`;
       debugNote =
         r.result === "created"
-          ? { text: `Added ${r.path}. In your editor, start "Listen for Xdebug (DDEV)" (needs the PHP Debug extension).` }
+          ? { text: `Added ${r.path}. ${start}` }
           : r.result === "present"
             ? { text: `${r.path} is already set up for DDEV.` }
-            : { text: `${r.path} already exists, so Portside didn't change it. Add this to its "configurations":`, snippet: r.snippet };
+            : {
+                text:
+                  editor === "phpstorm"
+                    ? `${r.path} already exists, so Portside didn't change it. Add this inside its PhpServers component, or set up the server in PhpStorm's settings:`
+                    : `${r.path} already exists, so Portside didn't change it. Add this to its "configurations":`,
+                snippet: r.snippet,
+              };
     } catch (err) {
       error = errorMessage(err);
     }
@@ -106,6 +136,8 @@
       packSettings = await api.packSiteSettings(project.name).catch(() => []);
       xdebug = await api.xdebugStatus(project.name).catch(() => null);
       limits = await api.phpLimits(project.name).catch(() => null);
+      db = await api.databaseVersion(project.name).catch(() => null);
+      dbPick = db?.current ?? "";
       limitsSaved = JSON.stringify(limits);
     } catch (e) {
       error = errorMessage(e);
@@ -198,7 +230,10 @@
           />
           <span>Xdebug (step debugging) <span class="muted small">{running ? "On until the site restarts. Slows the site while on." : "Start the site to use Xdebug."}</span></span>
         </label>
-        <button type="button" class="btn small-btn" onclick={setupDebugging}>Set up debugging in VS Code or Cursor</button>
+        <div class="row">
+          <button type="button" class="btn small-btn" onclick={() => setupDebugging("vscode")}>Set up debugging in VS Code or Cursor</button>
+          <button type="button" class="btn small-btn" onclick={() => setupDebugging("phpstorm")}>Set up debugging in PhpStorm</button>
+        </div>
         {#if debugNote}
           <p class="muted small" role="status">{debugNote.text}</p>
           {#if debugNote.snippet}<pre class="mono selectable snippet">{debugNote.snippet}</pre>{/if}
@@ -221,6 +256,25 @@
             <button type="button" class="btn" disabled={!limitsChanged || busy} onclick={saveLimits}>Save limits</button>
           </div>
         </fieldset>
+      {/if}
+
+      {#if db}
+        <div class="field">
+          <label for="db-version">Database <span class="muted">(now {dbLabel(db.current)})</span></label>
+          {#if db.choices.length}
+            <div class="row">
+              <select id="db-version" bind:value={dbPick}>
+                {#each db.choices.includes(db.current) ? db.choices : [db.current, ...db.choices] as c (c)}
+                  <option value={c}>{dbLabel(c)}{c === db.current ? " (now)" : ""}</option>
+                {/each}
+              </select>
+              <button type="button" class="btn" disabled={busy || dbPick === db.current} onclick={changeDatabase}>Change</button>
+            </div>
+            <span class="muted small">Your data comes along. A snapshot is taken first, and the site starts if it's stopped.</span>
+          {:else}
+            <span class="muted small">PostgreSQL sites keep their database server.</span>
+          {/if}
+        </div>
       {/if}
 
       {#each packSettings as p (p.id)}

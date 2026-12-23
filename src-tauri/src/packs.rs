@@ -16,6 +16,7 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "read-project-files",
     "write-project-files",
     "network",
+    "read-other-apps",
 ];
 
 /// Packs compiled into the app, from the repo's `packs/` folder.
@@ -140,6 +141,113 @@ pub struct Manifest {
     /// Forms with a preview for existing sites, per DDEV project type.
     #[serde(default)]
     pub site_forms: BTreeMap<String, Vec<SiteFormDef>>,
+    /// Other local development apps to copy sites from.
+    #[serde(default)]
+    pub import_sources: Vec<ImportSourceDef>,
+}
+
+/// Where another local development app keeps its sites, so Portside can
+/// make a DDEV copy of one. The original is only read, never changed.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImportSourceDef {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+    /// The app's sites folder, starting with "~/" (the home folder).
+    pub folder: String,
+    /// Each site's files, relative to its folder (copied into the new site).
+    pub files: String,
+    /// Folder (relative to each site's folder) holding database dumps; the
+    /// newest .sql or .sql.gz is imported.
+    #[serde(default)]
+    pub database_dir: String,
+    /// The DDEV project type for the copy.
+    pub project_type: String,
+    /// Commands run after the database is imported. `{siteUrl}` is the new
+    /// site's main address.
+    #[serde(default)]
+    pub after: Vec<Vec<String>>,
+}
+
+/// A site found in another app's folder.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundSite {
+    pub name: String,
+    pub folder: String,
+    pub database: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSource {
+    #[serde(flatten)]
+    pub def: ImportSourceDef,
+    pub sites: Vec<FoundSite>,
+}
+
+impl ImportSourceDef {
+    pub fn root(&self, home: &Path) -> Option<std::path::PathBuf> {
+        let rest = self.folder.strip_prefix("~/")?;
+        safe_relative(rest).then(|| home.join(rest))
+    }
+
+    /// The newest database dump in a site's folder, if any.
+    pub fn dump(&self, site: &Path) -> Option<std::path::PathBuf> {
+        if self.database_dir.is_empty() {
+            return None;
+        }
+        std::fs::read_dir(site.join(&self.database_dir))
+            .ok()?
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+                n.ends_with(".sql") || n.ends_with(".sql.gz")
+            })
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .max_by_key(|(t, _)| *t)
+            .map(|(_, p)| p)
+    }
+
+    /// Sites in the app's folder that have the files folder.
+    pub fn sites(&self, home: &Path) -> Vec<FoundSite> {
+        let Some(root) = self.root(home) else {
+            return Vec::new();
+        };
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            return Vec::new();
+        };
+        let mut out: Vec<FoundSite> = entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.join(&self.files).is_dir())
+            .map(|p| FoundSite {
+                name: p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                database: self
+                    .dump(&p)
+                    .map(|d| d.display().to_string())
+                    .unwrap_or_default(),
+                folder: p.display().to_string(),
+            })
+            .collect();
+        out.sort_by_key(|a| a.name.to_lowercase());
+        out
+    }
+}
+
+/// Import sources from switched-on Packs.
+pub fn import_sources(user_dir: Option<&Path>, enabled: &[String]) -> Vec<ImportSourceDef> {
+    list(user_dir, enabled)
+        .into_iter()
+        .filter(|p| p.enabled && p.problems.is_empty())
+        .filter_map(|p| p.manifest)
+        .flat_map(|m| m.import_sources)
+        .collect()
 }
 
 /// How a Pack logs the person in to a site's admin area with one click.
@@ -789,6 +897,25 @@ pub fn check(text: &str, folder: &str) -> (Option<Manifest>, Vec<String>) {
             }
         }
     }
+    for src in &manifest.import_sources {
+        let who = format!("importSources \"{}\"", src.id);
+        let folder_ok = src.folder.strip_prefix("~/").is_some_and(safe_relative);
+        let paths_ok = safe_relative(&src.files)
+            && (src.database_dir.is_empty() || safe_relative(&src.database_dir));
+        if !valid_id(&src.id)
+            || !folder_ok
+            || !paths_ok
+            || src.project_type.is_empty()
+            || !src.after.iter().all(|a| cmd_ok(a))
+        {
+            problems.push(format!("{who}: needs an id, a folder starting with ~/, relative paths and allowed commands."));
+        }
+        if !manifest.permissions.iter().any(|p| p == "read-other-apps") || !run_ddev {
+            problems.push(format!(
+                "{who}: needs the \"read-other-apps\" and \"run-ddev\" permissions."
+            ));
+        }
+    }
     for (kind, defs) in &manifest.site_forms {
         for f in defs {
             let who = format!("siteForms \"{kind}\" \"{}\"", f.id);
@@ -974,6 +1101,31 @@ mod tests {
         assert_eq!(debug.current("1\n"), "on");
         assert_eq!(debug.current(""), "off");
         assert!(debug.apply_for("on").contains(&"true".to_string()));
+    }
+
+    #[test]
+    fn import_sources_find_sites() {
+        let home = std::env::temp_dir().join(format!("ps-import-{}", std::process::id()));
+        let site = home.join("Local Sites/shop");
+        std::fs::create_dir_all(site.join("app/public")).unwrap();
+        std::fs::create_dir_all(site.join("app/sql")).unwrap();
+        std::fs::write(site.join("app/sql/local.sql"), "-- dump").unwrap();
+        std::fs::create_dir_all(home.join("Local Sites/not-a-site")).unwrap();
+        let on = vec!["wordpress".to_string()];
+        let src = import_sources(None, &on)
+            .into_iter()
+            .find(|s| s.id == "local")
+            .unwrap();
+        let found = src.sites(&home);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "shop");
+        assert!(found[0].database.ends_with("local.sql"));
+        std::fs::remove_dir_all(&home).ok();
+        let bad = ImportSourceDef {
+            folder: "/etc".into(),
+            ..src
+        };
+        assert!(bad.root(&home).is_none());
     }
 
     #[test]

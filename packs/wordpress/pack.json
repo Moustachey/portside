@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "wordpress",
   "name": "WordPress Pack",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Adds a one-click WordPress starter (downloaded and installed, with an admin login Portside remembers) and an Admin button that logs you in with one click.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/wordpress",
@@ -12,7 +12,8 @@
   "permissions": [
     "run-ddev",
     "write-project-files",
-    "network"
+    "network",
+    "read-other-apps"
   ],
   "ddevAddons": [],
   "starters": [
@@ -471,5 +472,50 @@
         "snapshotFirst": true
       }
     ]
-  }
+  },
+  "importSources": [
+    {
+      "id": "local",
+      "label": "Local",
+      "hint": "Sites from the Local app. The original stays as it is: Portside makes a copy. For the newest database, stop the site in Local first (Local saves its database when a site stops).",
+      "folder": "~/Local Sites",
+      "files": "app/public",
+      "databaseDir": "app/sql",
+      "projectType": "wordpress",
+      "after": [
+        [
+          "wp",
+          "config",
+          "set",
+          "DB_NAME",
+          "db"
+        ],
+        [
+          "wp",
+          "config",
+          "set",
+          "DB_USER",
+          "db"
+        ],
+        [
+          "wp",
+          "config",
+          "set",
+          "DB_PASSWORD",
+          "db"
+        ],
+        [
+          "wp",
+          "config",
+          "set",
+          "DB_HOST",
+          "db"
+        ],
+        [
+          "exec",
+          "wp search-replace \"$(wp option get home)\" '{siteUrl}' --all-tables-with-prefix --precise --skip-columns=guid || true"
+        ]
+      ]
+    }
+  ]
 }

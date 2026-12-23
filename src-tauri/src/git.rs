@@ -170,7 +170,7 @@ pub fn explain(err: &str) -> String {
         || e.contains("no tracking information")
         || e.contains("does not appear to be a git repository")
     {
-        return "This branch isn't linked to a remote yet. Link it once with your Git app, then use Pull and Push here.".into();
+        return "This branch isn't linked to a remote yet. Link it in the Git window, then use Pull and Push.".into();
     }
     if e.contains("would be overwritten") || e.contains("unmerged") || e.contains("conflict") {
         return "Some files changed in both places. Commit or undo your changes, or sort the conflict in your editor, then try again.".into();
@@ -187,6 +187,20 @@ pub fn explain(err: &str) -> String {
                 .to_string()
         })
         .unwrap_or_else(|| "Git couldn't do that.".into())
+}
+
+/// A remote address: https://… or user@host:path (SSH), no spaces.
+pub fn safe_remote(url: &str) -> bool {
+    let ok_chars = !url.is_empty()
+        && url.len() <= 500
+        && !url.starts_with('-')
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control());
+    let https = url.starts_with("https://") && url.len() > 8;
+    let ssh = url.starts_with("ssh://")
+        || url.split_once(':').is_some_and(|(host, path)| {
+            host.contains('@') && !host.contains('/') && !path.is_empty()
+        });
+    ok_chars && (https || ssh)
 }
 
 /// A commit name or email from the UI (passed with -c, never saved).
@@ -220,5 +234,10 @@ mod tests {
         assert!(explain("fatal: could not read Username for 'https://x'").contains("sign in"));
         assert_eq!(explain("fatal: something odd\n"), "something odd");
         assert!(!safe_identity("a\nb"));
+        assert!(safe_remote("https://github.com/me/site.git"));
+        assert!(safe_remote("git@github.com:me/site.git"));
+        assert!(!safe_remote("--upload-pack=evil"));
+        assert!(!safe_remote("file:///etc"));
+        assert!(!safe_remote("ext::sh -c x"));
     }
 }

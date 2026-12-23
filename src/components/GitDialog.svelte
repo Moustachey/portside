@@ -17,6 +17,7 @@
   let authorEmail = $state("");
   let diffFor = $state<string | null>(null);
   let diff = $state("");
+  let remote = $state("");
 
   const busy = $derived(jobs.isBusy(project.name) || working);
   const chosen = $derived((status?.changes ?? []).filter((c) => picked[c.path]).map((c) => c.path));
@@ -119,6 +120,31 @@
         <button class="btn" disabled={busy || !status.ahead} onclick={() => step(() => api.gitSync(project.name, true))}>Push</button>
       {/if}
     </div>
+
+    {#if !status.upstream}
+      <form
+        class="bar"
+        onsubmit={(e) => {
+          e.preventDefault();
+          step(async () => {
+            await api.gitLinkRemote(project.name, remote);
+            remote = "";
+            return "Linked and pushed.";
+          });
+        }}
+      >
+        <input
+          class="mono grow"
+          type="text"
+          bind:value={remote}
+          placeholder="https://github.com/you/site.git or git@host:you/site.git"
+          aria-label="Remote repository address"
+          spellcheck="false"
+          autocomplete="off"
+        />
+        <button class="btn" type="submit" disabled={busy || !remote.trim()}>Link and push</button>
+      </form>
+    {/if}
 
     {#if status.changes.length === 0}
       <p class="muted">No changes since the last commit.</p>

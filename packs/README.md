@@ -38,6 +38,7 @@ Each Pack is a folder with a `pack.json` at its root:
 | `adminLogin` | Optional. One-click admin login per DDEV project type (see below). |
 | `siteSettings` | Optional. Settings for existing sites per DDEV project type, shown in Site settings (see below). |
 | `siteTools` | Optional. Lists with actions for existing sites per DDEV project type, shown under Tools (see below). |
+| `importSources` | Optional. Other local development apps whose sites can be copied into new DDEV sites (see below). |
 | `siteForms` | Optional. Small forms with a preview for existing sites per DDEV project type, shown under Tools (see below). |
 
 ### Starters
@@ -132,6 +133,25 @@ Values from rows and text boxes can't contain spaces or start with `-`, so they 
 Lists, tools and forms need `run-ddev`, and their commands follow the same rules as admin login commands. Changes
 run as jobs, with a "Copy as DDEV command".
 
+### Copy sites from other apps
+
+`importSources` adds "From <label>" to the New site window. Portside looks in `folder` (starting with `~/`, the home
+folder) for site folders that contain `files`, copies those files into a new site, imports the newest `.sql` or
+`.sql.gz` in `databaseDir` if there is one, sets the DDEV `projectType`, then runs the `after` commands (`{siteUrl}`
+is the new site's address). The other app's site is only read, never changed. Needs `read-other-apps` and `run-ddev`.
+
+```json
+"importSources": [{
+  "id": "example-app",
+  "label": "Example App",
+  "folder": "~/Example Sites",
+  "files": "app/public",
+  "databaseDir": "app/sql",
+  "projectType": "php",
+  "after": [["php", "fix-settings.php", "{siteUrl}"]]
+}]
+```
+
 ### One-click admin login
 
 For sites Portside created with a saved admin login, a Pack can make the Admin button log the person in:
@@ -157,8 +177,8 @@ For sites Portside created with a saved admin login, a Pack can make the Admin b
 Where Portside looks:
 
 - **Built-in Packs**: folders here in `packs/`, compiled into the app. Current: `hello` (sample), `laravel` and `wordpress`. Each adds a one-click starter; the `wordpress` Pack also adds an Admin button with one-click login, site settings
-  (core version, debug mode, maintenance mode), lists of plugins, themes and users, and a tool to replace an address
-  everywhere in the database.
+  (core version, debug mode, maintenance mode), lists of plugins, themes and users, a tool to replace an address
+  everywhere in the database, and copying sites from the Local app.
 - **Your own Packs**: `packs/<id>/pack.json` inside Portside's data folder (see Settings > Packs).
 
 Packs are data only: Portside runs their steps itself and never loads code from a Pack into the app. Pack tools appear as lists and forms in the app; Packs never add their own screens or code.

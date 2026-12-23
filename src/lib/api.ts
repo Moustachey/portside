@@ -327,6 +327,14 @@ export interface Kit {
   database: string;
 }
 
+export interface ImportSource {
+  id: string;
+  label: string;
+  hint: string;
+  projectType: string;
+  sites: { name: string; folder: string; database: string }[];
+}
+
 export interface FromFiles {
   job: JobStarted;
   folder: string;
@@ -484,12 +492,18 @@ export const api = {
   dbApps: () => invoke<InstalledApp[]>("db_apps"),
   openDbApp: (name: string, appId: string) => invoke<void>("open_db_app", { name, appId }),
   duplicateSite: (name: string, newName: string, domain: string | null) => invoke<FromFiles>("duplicate_site", { name, newName, domain }),
-  setupEditorDebugging: (name: string) =>
+  setupEditorDebugging: (name: string, editor: "vscode" | "phpstorm" = "vscode") =>
     invoke<{
       result: "created" | "present" | "manual";
       path: string;
       snippet: string;
-    }>("setup_editor_debugging", { name }),
+    }>("setup_editor_debugging", { name, editor }),
+  importSources: () => invoke<ImportSource[]>("import_sources"),
+  importFromSource: (source: string, site: string, name: string, domain: string | null, parent: string | null) =>
+    invoke<FromFiles>("import_from_source", { source, site, name, domain, parent }),
+  databaseVersion: (name: string) => invoke<{ current: string; choices: string[] }>("database_version", { name }),
+  setDatabaseVersion: (name: string, target: string) => invoke<JobStarted>("set_database_version", { name, target }),
+  gitLinkRemote: (name: string, url: string) => invoke<string>("git_link_remote", { name, url }),
   allSnapshots: () => invoke<(Snapshot & { site: string })[]>("all_snapshots"),
   packSiteSettings: (name: string) => invoke<PackSetting[]>("pack_site_settings", { name }),
   applyPackSetting: (name: string, id: string, value: string) => invoke<JobStarted>("apply_pack_setting", { name, id, value }),

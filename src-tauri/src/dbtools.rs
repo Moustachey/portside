@@ -711,3 +711,94 @@ mod limits_tests {
         assert!(auto_to_prune(&list, 5).is_empty());
     }
 }
+
+/// Database servers DDEV can move a site's database to (MariaDB and MySQL;
+/// PostgreSQL sites keep theirs).
+pub const DATABASES: &[&str] = &[
+    "mariadb:10.4",
+    "mariadb:10.6",
+    "mariadb:10.11",
+    "mariadb:11.4",
+    "mariadb:11.8",
+    "mysql:5.7",
+    "mysql:8.0",
+    "mysql:8.4",
+];
+
+/// The site's database as "type:version", from config.yaml's `database:`
+/// block. DDEV's default when it isn't set.
+pub fn read_database(yaml: &str) -> String {
+    let mut lines = yaml.lines().skip_while(|l| !l.starts_with("database:"));
+    lines.next();
+    let (mut kind, mut version) = (String::new(), String::new());
+    for l in lines.take_while(|l| l.starts_with(' ') || l.starts_with('\t')) {
+        let l = l.trim();
+        if let Some(v) = l.strip_prefix("type:") {
+            kind = unquote(v);
+        } else if let Some(v) = l.strip_prefix("version:") {
+            version = unquote(v);
+        }
+    }
+    if kind.is_empty() {
+        return "mariadb:10.11".into();
+    }
+    format!("{kind}:{version}")
+}
+
+#[cfg(test)]
+mod database_tests {
+    use super::*;
+
+    #[test]
+    fn database_is_read() {
+        assert_eq!(
+            read_database(
+                "name: x\ndatabase:\n  type: mysql\n  version: \"8.0\"\nphp_version: 8.3\n"
+            ),
+            "mysql:8.0"
+        );
+        assert_eq!(read_database("name: x\n"), "mariadb:10.11");
+        assert!(DATABASES.contains(&"mysql:8.4"));
+    }
+}
+
+/// A PhpStorm server for a DDEV site: the site's host name, with the site
+/// folder mapped to /var/www/html (DDEV tells Xdebug this server name).
+pub fn phpstorm_server(host: &str, id: &str) -> String {
+    format!(
+        r#"    <servers>
+      <server host="{host}" id="{id}" name="{host}" port="443" use_path_mappings="true">
+        <path_mappings>
+          <mapping local-root="$PROJECT_DIR$" remote-root="/var/www/html" />
+        </path_mappings>
+      </server>
+    </servers>"#
+    )
+}
+
+/// A new .idea/workspace.xml holding only the server.
+pub fn phpstorm_workspace(host: &str, id: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project version=\"4\">\n  <component name=\"PhpServers\">\n{}\n  </component>\n</project>\n",
+        phpstorm_server(host, id)
+    )
+}
+
+/// The host name in a site address ("https://blog.ddev.site" to "blog.ddev.site").
+pub fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    rest.split(['/', ':']).next().unwrap_or("").to_string()
+}
+
+#[cfg(test)]
+mod phpstorm_tests {
+    use super::*;
+
+    #[test]
+    fn phpstorm_file_has_mapping() {
+        let x = phpstorm_workspace("blog.ddev.site", "abc");
+        assert!(x.contains(r#"name="blog.ddev.site""#));
+        assert!(x.contains("/var/www/html"));
+        assert_eq!(host_of("https://blog.local:8443/x"), "blog.local");
+    }
+}

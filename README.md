@@ -21,7 +21,8 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Show or hide Portside in the menu bar/tray and in the Dock/taskbar.
 - Light / dark theme that follows your computer by default.
 - Settings export and import (logins aren't included; your folders on each computer are kept).
-- Per-site tools: snapshots, database, site settings (PHP version and limits, web server, Node.js), add-ons, Git (changes, commit, pull, push), and an optional terminal.
+- Per-site tools: snapshots, database, site settings (PHP version and limits, web server, Node.js, database version), add-ons, step debugging setup for VS Code, Cursor and PhpStorm, Git (changes, commit, pull, push, link a remote), and an optional terminal.
+- Copy a site from another local development app into DDEV, where a Pack supports that app (the original is never changed).
 - Packs can add lists and tools for existing sites, such as extensions, users and on/off settings.
 - Automatic updates from GitHub Releases.
 

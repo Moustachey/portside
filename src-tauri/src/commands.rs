@@ -1250,10 +1250,14 @@ pub async fn setup_editor_debugging(
     app: AppHandle,
     state: State<'_, SettingsState>,
     name: String,
+    editor: Option<String>,
 ) -> AppResult<DebugSetup> {
     sandbox_allows(&app, &name, "changed")?;
     let bin = ddev_binary(&state)?;
-    let (_, dir) = site_folder(&bin, &name).await?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    if editor.as_deref() == Some("phpstorm") {
+        return setup_phpstorm(&name, &project, &dir);
+    }
     let path = dir.join(".vscode").join("launch.json");
     let snippet = crate::dbtools::LAUNCH_CONFIG.to_string();
     let shown = path.display().to_string();
@@ -1272,6 +1276,55 @@ pub async fn setup_editor_debugging(
     std::fs::create_dir_all(dir.join(".vscode"))?;
     std::fs::write(&path, crate::dbtools::LAUNCH_FILE)?;
     log::info!("{name}: added .vscode/launch.json");
+    Ok(DebugSetup {
+        result: "created",
+        path: shown,
+        snippet,
+    })
+}
+
+/// PhpStorm: add a server for the site with the right path mapping, in a
+/// new .idea/workspace.xml. An existing one is never changed; its snippet
+/// is shown instead.
+fn setup_phpstorm(
+    name: &str,
+    project: &ddev::Project,
+    dir: &std::path::Path,
+) -> AppResult<DebugSetup> {
+    let host = crate::dbtools::host_of(&project.primary_url);
+    if host.is_empty() {
+        return Err(AppError::Fix("Start the site once, then try again.".into()));
+    }
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| AppError::Fix("Portside couldn't make an id.".into()))?;
+    let h: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let id = format!(
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    );
+    let path = dir.join(".idea").join("workspace.xml");
+    let shown = path.display().to_string();
+    let snippet = crate::dbtools::phpstorm_server(&host, &id);
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let result = if existing.contains("/var/www/html") {
+            "present"
+        } else {
+            "manual"
+        };
+        return Ok(DebugSetup {
+            result,
+            path: shown,
+            snippet,
+        });
+    }
+    std::fs::create_dir_all(dir.join(".idea"))?;
+    std::fs::write(&path, crate::dbtools::phpstorm_workspace(&host, &id))?;
+    log::info!("{name}: added .idea/workspace.xml");
     Ok(DebugSetup {
         result: "created",
         path: shown,
@@ -2900,4 +2953,207 @@ pub async fn git_init(
     }
     log::info!("{name}: git init");
     Ok(())
+}
+
+/// Other apps' sites that switched-on Packs can copy.
+#[tauri::command]
+pub async fn import_sources(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+) -> AppResult<Vec<packs::ImportSource>> {
+    let defs = packs::import_sources(
+        Some(&packs_dir(&app)?),
+        &current_settings(&state).enabled_packs,
+    );
+    let home = app.path().home_dir()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        defs.into_iter()
+            .map(|def| packs::ImportSource {
+                sites: def.sites(&home),
+                def,
+            })
+            .filter(|s| !s.sites.is_empty())
+            .collect()
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
+}
+
+/// A new DDEV site copied from another app's site. The original is only
+/// read: its files are copied and its database dump imported.
+#[tauri::command]
+pub async fn import_from_source(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    source: String,
+    site: String,
+    name: String,
+    domain: Option<String>,
+    parent: Option<String>,
+) -> AppResult<FromFiles> {
+    let settings = current_settings(&state);
+    let def = packs::import_sources(Some(&packs_dir(&app)?), &settings.enabled_packs)
+        .into_iter()
+        .find(|s| s.id == source)
+        .ok_or_else(|| {
+            AppError::InvalidSettings(
+                "That app isn't available. Switch its Pack on in Settings.".into(),
+            )
+        })?;
+    let home = app.path().home_dir()?;
+    let found = def
+        .sites(&home)
+        .into_iter()
+        .find(|s| s.folder == site)
+        .ok_or_else(|| {
+            AppError::InvalidSettings(format!("That site isn't in {} any more.", def.label))
+        })?;
+    let from = PathBuf::from(&found.folder).join(&def.files);
+    if !def
+        .project_type
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
+        return Err(AppError::InvalidSettings(
+            "That Pack's project type isn't valid.".into(),
+        ));
+    }
+    let domain = clean_domain(domain, &settings)?;
+    let bin = ddev_binary(&state)?;
+    name_is_free(&bin, &name).await?;
+    if let Some(d) = &domain {
+        crate::hosts::add(&crate::hosts::missing(&[format!("{name}.{d}")]).await).await?;
+    }
+    let parent = parent
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| effective_sites_folder(&settings));
+    let dir = sites::prepare_folder(&parent, &name)?;
+    let (src, dest) = (from.clone(), dir.clone());
+    let files = tauri::async_runtime::spawn_blocking(move || crate::backup::copy_site(&src, &dest))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+    sites::CreatedSites::new(&app.path().app_data_dir()?).add(&name, &dir)?;
+    let mut config = config_step(&dir, &name, domain.as_deref(), true);
+    config
+        .args
+        .push(format!("--project-type={}", def.project_type));
+    let mut steps = vec![config, ddev::Step::new(&["start", "-y"]).in_dir(&dir)];
+    if !found.database.is_empty() {
+        let path = ddev_path(&bin, &found.database)?;
+        steps.push(ddev::Step::new(&["import-db", &format!("--file={path}")]).in_dir(&dir));
+    }
+    let url = format!(
+        "https://{name}.{}",
+        domain.as_deref().unwrap_or("ddev.site")
+    );
+    for cmd in &def.after {
+        let args: Vec<String> = cmd.iter().map(|a| a.replace("{siteUrl}", &url)).collect();
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        steps.push(ddev::Step::new(&refs).in_dir(&dir));
+    }
+    log::info!("{name}: copied from {} ({files} files)", def.label);
+    let job = start_job(&app, bin, steps)?;
+    Ok(FromFiles {
+        job,
+        folder: dir.display().to_string(),
+        files,
+        database: found.database,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseChoice {
+    /// "type:version", e.g. "mariadb:10.11".
+    current: String,
+    choices: Vec<String>,
+}
+
+/// The site's database server and the ones it can move to.
+#[tauri::command]
+pub async fn database_version(
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<DatabaseChoice> {
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let yaml = std::fs::read_to_string(dir.join(".ddev").join("config.yaml")).unwrap_or_default();
+    let current = crate::dbtools::read_database(&yaml);
+    let choices = if current.starts_with("postgres") {
+        Vec::new()
+    } else {
+        crate::dbtools::DATABASES
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    };
+    Ok(DatabaseChoice { current, choices })
+}
+
+/// Move the site's database to another server version: a snapshot first,
+/// then DDEV's own migration (export, switch, import).
+#[tauri::command]
+pub async fn set_database_version(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    target: String,
+) -> AppResult<JobStarted> {
+    if !crate::dbtools::DATABASES.contains(&target.as_str()) {
+        return Err(AppError::InvalidSettings(
+            "Pick a database from the list.".into(),
+        ));
+    }
+    sandbox_allows(&app, &name, "reconfigured")?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    if let Some(file) = crate::dbtools::override_for(&dir, "database") {
+        return Err(AppError::Fix(format!(
+            "This site sets its database in .ddev/{file}, which would undo the change. Change it there instead."
+        )));
+    }
+    prune_auto_snapshots(&app, &state, &name, &dir);
+    let snap = format!("{name}_before-database_{}", crate::dbtools::now_secs());
+    let steps = vec![
+        ddev::Step::new(&["start", "-y"]).in_dir(&dir),
+        ddev::Step::new(&["snapshot", &format!("--name={snap}")]).in_dir(&dir),
+        ddev::Step::new(&["debug", "migrate-database", &target]).in_dir(&dir),
+    ];
+    log::info!("{name}: database to {target}");
+    start_job(&app, bin, steps)
+}
+
+/// Link the site's repository to a remote (named origin) and push the
+/// current branch to it.
+#[tauri::command]
+pub async fn git_link_remote(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    url: String,
+) -> AppResult<String> {
+    let url = url.trim().to_string();
+    if !crate::git::safe_remote(&url) {
+        return Err(AppError::InvalidSettings(
+            "Use the repository's https:// or SSH address (for example git@host:you/site.git)."
+                .into(),
+        ));
+    }
+    sandbox_allows(&app, &name, "changed")?;
+    let git = git_bin()?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let has_origin = crate::git::run(&git, &dir, &["remote", "get-url", "origin"], 10)
+        .await
+        .is_ok();
+    let set: &[&str] = if has_origin {
+        &["remote", "set-url", "origin", &url]
+    } else {
+        &["remote", "add", "origin", &url]
+    };
+    crate::git::run(&git, &dir, set, 15).await?;
+    log::info!("{name}: git remote linked");
+    let out = crate::git::run(&git, &dir, &["push", "-u", "origin", "HEAD"], 180).await?;
+    Ok(ddev::first_line(&out))
 }
