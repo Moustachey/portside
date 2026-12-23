@@ -36,6 +36,7 @@
     pinned = false,
     onTogglePin,
     httpStatus = undefined,
+    scratchUntil = undefined,
   }: {
     project: Project;
     onError: (msg: string) => void;
@@ -51,7 +52,18 @@
     onTogglePin?: () => void;
     /** The site's last HTTP status, when it's running. */
     httpStatus?: number;
+    /** When a scratch site is deleted (seconds since 1970). */
+    scratchUntil?: number;
   } = $props();
+  const scratchDays = $derived(scratchUntil ? Math.max(0, Math.ceil((scratchUntil * 1000 - Date.now()) / 86_400_000)) : null);
+  async function keepSite() {
+    try {
+      await api.keepSite(project.name);
+      onNoteChanged?.();
+    } catch (err) {
+      onError(errorMessage(err));
+    }
+  }
 
   let editingNote = $state(false);
   let noteText = $state("");
@@ -272,6 +284,12 @@
       {projectTypeLabel(project.type)}{#if branch !== undefined}<span class="branch mono" title="Git branch">{branch || "detached"}</span>{/if}
     </span>
   </header>
+  {#if scratchDays !== null}
+    <p class="scratch">
+      <span>Scratch site: {scratchDays === 0 ? "deleted within the hour" : `deleted with its files in ${scratchDays} ${scratchDays === 1 ? "day" : "days"}`}</span>
+      <button class="btn btn-ghost" onclick={keepSite}>Keep it</button>
+    </p>
+  {/if}
   {#if editingNote}
     <form class="note-edit" onsubmit={saveNote}>
       <input type="text" bind:value={noteText} maxlength="500" placeholder="A note about this site" aria-label="Note" />
@@ -506,6 +524,15 @@
   }
   footer {
     margin-top: var(--ps-space-1);
+  }
+  .scratch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ps-space-2);
+    margin: 0;
+    font-size: var(--ps-font-size-sm);
+    color: var(--ps-text-muted);
   }
   .http-error {
     font-size: var(--ps-font-size-sm);

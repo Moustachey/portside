@@ -81,6 +81,7 @@
   // Notes and Git branches, kept outside DDEV.
   let notes = $state<Record<string, string>>({});
   let branches = $state<Record<string, string>>({});
+  let scratch = $state<Record<string, number>>({});
   let bulk = $state(false);
   async function loadExtras() {
     const folders = Object.fromEntries(projects.map((p) => [p.name, p.approot]));
@@ -88,6 +89,7 @@
       const x = await api.siteExtras(folders);
       notes = x.notes;
       branches = x.branches;
+      scratch = await api.scratchSites().catch(() => ({}));
     } catch {
       // Optional extras: the list works without them.
     }
@@ -248,6 +250,7 @@
             note={notes[project.name] ?? ""}
             branch={branches[project.name]}
             onNoteChanged={loadExtras}
+            scratchUntil={scratch[project.name]}
             pinned={pinned.includes(project.name)}
             httpStatus={statuses[project.primary_url || project.httpsurl || project.httpurl]}
             onTogglePin={() => onTogglePin?.(project.name)}
@@ -276,6 +279,7 @@
           note={notes[project.name] ?? ""}
           branch={branches[project.name]}
           onNoteChanged={loadExtras}
+          scratchUntil={scratch[project.name]}
           pinned={pinned.includes(project.name)}
           httpStatus={statuses[project.primary_url || project.httpsurl || project.httpurl]}
           onTogglePin={() => onTogglePin?.(project.name)}

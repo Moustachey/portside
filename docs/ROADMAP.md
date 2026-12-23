@@ -73,6 +73,8 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Environments, first step: pull a database and files from (or push to) environments set up with DDEV's own hosting connections, with a snapshot first and a typed confirmation for pushes
 - [x] Open a site's database in Adminer or phpMyAdmin in your browser
 - [x] Every site window (snapshots, database, Git, tools and more) from the command palette
+- [x] Scratch sites: for trying something out, deleted with their files after 7 days unless you keep them
+- [x] Upload a site's files to a server over SSH (preview first, never deletes on the server)
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next

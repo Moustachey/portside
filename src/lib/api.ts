@@ -343,6 +343,14 @@ export interface ImportSource {
   sites: { name: string; folder: string; database: string }[];
 }
 
+export interface Server {
+  name: string;
+  host: string;
+  user: string;
+  port: number;
+  path: string;
+}
+
 export interface FromFiles {
   job: JobStarted;
   folder: string;
@@ -604,6 +612,14 @@ export const api = {
   environmentSync: (name: string, environment: string, what: "db" | "files" | "both", push: boolean, confirm: string | null) =>
     invoke<JobStarted>("environment_sync", { name, environment, what, push, confirm }),
   openDbWeb: (name: string, tool: "adminer" | "phpmyadmin") => invoke<JobStarted>("open_db_web", { name, tool }),
+  scratchSites: () => invoke<Record<string, number>>("scratch_sites"),
+  markScratch: (name: string, days: number) => invoke<void>("mark_scratch", { name, days }),
+  keepSite: (name: string) => invoke<void>("keep_site", { name }),
+  serversList: (name: string) => invoke<Server[]>("servers_list", { name }),
+  serverSave: (name: string, server: Server) => invoke<Server[]>("server_save", { name, server }),
+  serverRemove: (name: string, server: string) => invoke<Server[]>("server_remove", { name, server }),
+  serverUpload: (name: string, server: string, preview: boolean) => invoke<JobStarted>("server_upload", { name, server, preview }),
+  sshAuth: () => invoke<JobStarted>("ssh_auth"),
   setTraySites: (sites: { name: string; running: boolean }[]) => invoke<void>("set_tray_sites", { sites }),
   siteActionRun: (name: string, action: string) => invoke<JobStarted>("site_action_run", { name, action }),
   libraryList: () => invoke<LibraryItem[]>("library_list"),

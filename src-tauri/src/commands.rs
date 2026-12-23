@@ -3727,3 +3727,97 @@ pub async fn open_db_web(
     log::info!("{name}: opening {command}");
     start_job(&app, bin, steps)
 }
+
+/// Scratch sites and when each is deleted (seconds since 1970).
+#[tauri::command]
+pub fn scratch_sites(app: AppHandle) -> AppResult<BTreeMap<String, u64>> {
+    Ok(crate::scratch::Scratch::new(&app.path().app_data_dir()?).all())
+}
+
+/// Mark a site Portside made as scratch: deleted with its folder after
+/// `days`, unless kept.
+#[tauri::command]
+pub fn mark_scratch(app: AppHandle, name: String, days: u32) -> AppResult<()> {
+    let data = app.path().app_data_dir()?;
+    if !sites::CreatedSites::new(&data).contains(&name) {
+        return Err(AppError::InvalidSettings(
+            "Only sites Portside made can be scratch sites.".into(),
+        ));
+    }
+    crate::scratch::Scratch::new(&data).mark(&name, days)
+}
+
+#[tauri::command]
+pub fn keep_site(app: AppHandle, name: String) -> AppResult<()> {
+    crate::scratch::Scratch::new(&app.path().app_data_dir()?).keep(&name)
+}
+
+#[tauri::command]
+pub fn servers_list(app: AppHandle, name: String) -> AppResult<Vec<crate::scratch::Server>> {
+    Ok(crate::scratch::Servers::new(&app.path().app_data_dir()?).for_site(&name))
+}
+
+#[tauri::command]
+pub fn server_save(
+    app: AppHandle,
+    name: String,
+    server: crate::scratch::Server,
+) -> AppResult<Vec<crate::scratch::Server>> {
+    ddev::validate_project_name(&name)?;
+    let store = crate::scratch::Servers::new(&app.path().app_data_dir()?);
+    store.save(&name, server)?;
+    Ok(store.for_site(&name))
+}
+
+#[tauri::command]
+pub fn server_remove(
+    app: AppHandle,
+    name: String,
+    server: String,
+) -> AppResult<Vec<crate::scratch::Server>> {
+    let store = crate::scratch::Servers::new(&app.path().app_data_dir()?);
+    store.remove(&name, &server)?;
+    Ok(store.for_site(&name))
+}
+
+/// Upload the site's files to a server over SSH (`preview` lists what
+/// would be sent without sending). Nothing on the server is deleted.
+#[tauri::command]
+pub async fn server_upload(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    server: String,
+    preview: bool,
+) -> AppResult<JobStarted> {
+    let srv = crate::scratch::Servers::new(&app.path().app_data_dir()?)
+        .for_site(&name)
+        .into_iter()
+        .find(|s| s.name == server)
+        .ok_or_else(|| {
+            AppError::InvalidSettings("That server isn't set up for this site.".into())
+        })?;
+    if let Some(p) = srv.problem() {
+        return Err(AppError::InvalidSettings(p.into()));
+    }
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let cmd = srv.rsync(preview);
+    let steps = vec![
+        ddev::Step::new(&["start", "-y"]).in_dir(&dir),
+        ddev::Step::new(&["exec", &cmd]).in_dir(&dir),
+    ];
+    log::info!(
+        "{name}: {} files to {}",
+        if preview { "previewing" } else { "uploading" },
+        srv.name
+    );
+    start_job(&app, bin, steps)
+}
+
+/// Give DDEV the SSH keys on this computer (for pulls and uploads).
+#[tauri::command]
+pub async fn ssh_auth(app: AppHandle, state: State<'_, SettingsState>) -> AppResult<JobStarted> {
+    let bin = ddev_binary(&state)?;
+    start_job(&app, bin, vec![ddev::Step::new(&["auth", "ssh"])])
+}

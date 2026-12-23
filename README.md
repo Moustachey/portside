@@ -24,6 +24,8 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Settings export and import (logins aren't included; your folders on each computer are kept).
 - Per-site tools: snapshots, database, site settings (PHP version and limits, web server, Node.js, database version), add-ons, step debugging setup for VS Code, Cursor and PhpStorm, Git (changes, commit, pull, push, link a remote), and an optional terminal.
 - Back up a site to a folder, keep notes on sites, see each site's Git branch, and run a quick action on several sites at once.
+- Scratch sites that tidy themselves away after a week, unless you keep them.
+- Upload a site's files to a server over SSH, with a preview first (nothing on the server is deleted).
 - Pull a database and files from staging or live, using DDEV's own hosting connections (`.ddev/providers`).
 - Open a site's database in Adminer or phpMyAdmin, or in a database app you have.
 - Site cards show when a running site's home page answers with an error (for example a 500).

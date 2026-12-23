@@ -138,6 +138,12 @@
     }
   }
 
+  // Scratch: deleted with its files after a week, unless kept.
+  let scratch = $state(false);
+  function markIfScratch(site: string) {
+    if (scratch) api.markScratch(site, 7).catch(() => {});
+  }
+
   async function create(e: SubmitEvent) {
     e.preventDefault();
     if (!finalName) {
@@ -151,6 +157,7 @@
         const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
         const made = await api.importBackup(finalName, "", null, siteDomain, parent || null, kind.slice(4));
         jobs.add(made.job, `Creating ${finalName} from a Kit`, { project: finalName });
+        markIfScratch(finalName);
         onCreated(finalName, null);
         dialog.close();
       } catch (e) {
@@ -166,6 +173,7 @@
         const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
         const made = await api.importFromSource(source.id, sourceSite.folder, finalName, siteDomain, parent || null);
         jobs.add(made.job, `Copying ${sourceSite.name} from ${source.label}`, { project: finalName });
+        markIfScratch(finalName);
         onCreated(finalName, null);
         dialog.close();
       } catch (e) {
@@ -181,6 +189,7 @@
         const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
         const made = await api.importBackup(finalName, archive, database || null, siteDomain, parent || null);
         jobs.add(made.job, `Setting up ${finalName} from a backup`, { project: finalName });
+        markIfScratch(finalName);
         onCreated(finalName, null);
         dialog.close();
       } catch (e) {
@@ -203,6 +212,7 @@
         project: siteName,
         retry: () => api.resumeSite(siteName, siteKind, created.folder, siteDomain, options, email),
       });
+      markIfScratch(siteName);
       onCreated(siteName, created.login);
       dialog.close();
     } catch (e) {
@@ -336,6 +346,15 @@
         {/if}
       {/if}
     {/if}
+
+    <label class="check">
+      <input type="checkbox" bind:checked={scratch} />
+      <span
+        >Scratch site <span class="hint muted"
+          >For trying something out: deleted with its files after 7 days, unless you keep it.</span
+        ></span
+      >
+    </label>
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 

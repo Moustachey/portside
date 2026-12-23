@@ -29,6 +29,7 @@ mod paths;
 mod process;
 mod recommend;
 mod resources;
+mod scratch;
 mod settings;
 mod shell;
 mod sites;
@@ -107,6 +108,8 @@ pub fn run() {
             );
             // Optional automatic backups (does nothing unless a folder is set).
             autobackup::start(handle.clone());
+            // Scratch sites past their date are deleted (none by default).
+            scratch::start(handle.clone());
             // Admin logins saved by older versions move into the keychain.
             if let Ok(dir) = handle.path().app_data_dir() {
                 sites::Logins::new(&dir).migrate();
@@ -168,6 +171,14 @@ pub fn run() {
             commands::list_subfolders,
             commands::site_tools,
             commands::set_tray_sites,
+            commands::scratch_sites,
+            commands::mark_scratch,
+            commands::keep_site,
+            commands::servers_list,
+            commands::server_save,
+            commands::server_remove,
+            commands::server_upload,
+            commands::ssh_auth,
             commands::site_environments,
             commands::environment_sync,
             commands::open_db_web,
