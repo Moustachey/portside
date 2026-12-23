@@ -371,29 +371,53 @@ impl Logins {
             .unwrap_or_default()
     }
 
+    /// Development builds keep logins in their own sandbox file: each new
+    /// build is a different, unsigned app to macOS and Windows, which would
+    /// ask for the keychain password again and again.
+    fn use_keychain() -> bool {
+        crate::devmode::sandbox_home().is_none()
+    }
+
+    /// The user name only, from Portside's own file: no keychain access, so
+    /// no password prompt just for showing the site list.
+    pub fn user(&self, site: &str) -> Option<String> {
+        self.read().remove(site).map(|s| s.user)
+    }
+
     pub fn get(&self, site: &str) -> Option<SiteLogin> {
         let stored = self.read().remove(site)?;
-        let password = if stored.keychain {
-            keychain::get(site)?
-        } else {
-            stored.password
-        };
+        if stored.keychain {
+            let login = SiteLogin {
+                user: stored.user,
+                password: keychain::get(site)?,
+            };
+            if !Self::use_keychain() {
+                // Saved by an earlier build: move it into the sandbox file once.
+                let _ = self.save(site, &login);
+            }
+            return Some(login);
+        }
         Some(SiteLogin {
             user: stored.user,
-            password,
+            password: stored.password,
         })
     }
 
     pub fn save(&self, site: &str, login: &SiteLogin) -> AppResult<()> {
         let mut all = self.read();
-        let stored = match keychain::set(site, &login.password) {
+        let saved = if Self::use_keychain() {
+            keychain::set(site, &login.password)
+        } else {
+            Err("development build: kept in the sandbox file".into())
+        };
+        let stored = match saved {
             Ok(()) => StoredLogin {
                 user: login.user.clone(),
                 password: String::new(),
                 keychain: true,
             },
             Err(e) => {
-                if cfg!(any(target_os = "macos", windows)) {
+                if cfg!(any(target_os = "macos", windows)) && Self::use_keychain() {
                     log::warn!(
                         "keychain unavailable, keeping the login in Portside's data folder: {e}"
                     );
@@ -432,6 +456,9 @@ impl Logins {
 
     /// Move passwords saved in the file by older versions into the keychain.
     pub fn migrate(&self) {
+        if !Self::use_keychain() {
+            return;
+        }
         let all = self.read();
         for (site, stored) in &all {
             if !stored.keychain

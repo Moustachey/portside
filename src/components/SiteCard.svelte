@@ -138,7 +138,7 @@
   async function copyPassword() {
     try {
       if (!login) return;
-      passwordCopied = await copyText(login.password);
+      passwordCopied = await copyText(await api.sitePassword(project.name));
       setTimeout(() => (passwordCopied = false), 1500);
     } catch (e) {
       onError(errorMessage(e));

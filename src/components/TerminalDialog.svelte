@@ -54,14 +54,23 @@
     const input = term.onData((d) => {
       if (id !== null) api.termWrite(id, d).catch(() => {});
     });
-    const resize = new ResizeObserver(() => {
-      fit.fit();
-      if (id !== null) api.termResize(id, term.cols, term.rows).catch(() => {});
-    });
+    let frame = 0;
+    const refit = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (!host.clientWidth || !host.clientHeight) return;
+        fit.fit();
+        if (id !== null) api.termResize(id, term.cols, term.rows).catch(() => {});
+      });
+    };
+    const resize = new ResizeObserver(refit);
+    window.addEventListener("resize", refit);
     resize.observe(host);
 
     return () => {
       resize.disconnect();
+      window.removeEventListener("resize", refit);
+      cancelAnimationFrame(frame);
       input.dispose();
       stops.forEach((s) => s());
       if (id !== null) api.termClose(id).catch(() => {});
@@ -78,7 +87,10 @@
   <p class="muted small">Inside the site's web server, in its files. Type exit or close this to end it.</p>
   {#if error}<p class="warn" role="alert">{error}</p>{/if}
   {#if ended}<p class="muted small" role="status">The session ended. Close this window to start again.</p>{/if}
-  <div class="term" bind:this={host}></div>
+  <div class="term">
+    <!-- xterm sizes itself to this box; the padding stays on the outer one. -->
+    <div class="screen" bind:this={host}></div>
+  </div>
 </dialog>
 
 <style>
@@ -93,7 +105,9 @@
     box-shadow: var(--ps-shadow);
   }
   dialog[open] {
+    box-sizing: border-box;
     display: flex;
+    overflow: hidden;
     flex-direction: column;
     gap: var(--ps-space-2);
   }
@@ -117,9 +131,25 @@
   .term {
     flex: 1;
     min-height: 0;
+    min-width: 0;
+    display: flex;
     padding: var(--ps-space-2);
     border-radius: var(--ps-radius-sm);
     background: var(--ps-surface-2);
+    overflow: hidden;
+  }
+  .screen {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .screen :global(.xterm),
+  .screen :global(.xterm-viewport) {
+    height: 100%;
+  }
+  .screen :global(.xterm-viewport) {
+    background: transparent !important;
   }
   .warn {
     padding: var(--ps-space-2) var(--ps-space-3);

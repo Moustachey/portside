@@ -161,6 +161,24 @@
   // svelte-ignore state_referenced_locally
   let checkUpdates = $state(settings.checkUpdatesOnLaunch);
   let prefsChosen = $state(false);
+  let helperBusy = $state(false);
+
+  // An ending other than ddev.site needs a hosts line for every new site.
+  // Ask once now (macOS and Linux) so new sites never ask again.
+  async function continuePrefs() {
+    prefsChosen = true;
+    if (cleanDomain && cleanDomain !== "ddev.site" && os !== "windows") {
+      helperBusy = true;
+      try {
+        await api.applyFix("install-hosts-helper");
+      } catch {
+        // Not required: each new address then asks for the password instead.
+      } finally {
+        helperBusy = false;
+      }
+    }
+    next();
+  }
   let apps = $state<{ browsers: InstalledApp[]; editors: InstalledApp[] }>({ browsers: [], editors: [] });
   const cleanDomain = $derived(domain.trim().toLowerCase().replace(/^\.+/, ""));
   const domainOk = $derived(!cleanDomain || /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(cleanDomain));
@@ -454,7 +472,7 @@
         <label class="pref">
           <strong>Address ending for new sites</strong>
           <span class="address"><span class="mono">my-site.</span><input class="mono" bind:value={domain} placeholder="ddev.site" spellcheck="false" autocomplete="off" /></span>
-          <span class="muted small">ddev.site works straight away. Others (like local or test) ask for your password when a site is made.</span>
+          <span class="muted small">ddev.site works straight away. Others (like local or test) ask for your password once, now{os === "windows" ? ", and again for each new site" : ""}.</span>
         </label>
         <div class="pair">
           <label class="pref">
@@ -488,7 +506,7 @@
       <div class="buttons">
         <button class="btn btn-ghost" onclick={() => (step = 3)}>Back</button>
         <button class="btn" onclick={() => ((prefsChosen = false), next())}>Skip, use defaults</button>
-        <button class="btn btn-primary" disabled={!domainOk} onclick={() => ((prefsChosen = true), next())}>Continue</button>
+        <button class="btn btn-primary" disabled={!domainOk || helperBusy} onclick={continuePrefs}>{helperBusy ? "Waiting for your password…" : "Continue"}</button>
       </div>
     {:else}
       <h1>{essentialsOk ? "You're all set" : "Almost there"}</h1>

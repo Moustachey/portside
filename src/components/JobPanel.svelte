@@ -17,6 +17,7 @@
     "install-docker-engine": "Install Docker Engine",
     "install-built-in-engine": "Set up the built-in engine",
     "use-running-context": "Use the running Docker engine",
+    "install-hosts-helper": "Allow site addresses without a password",
     retry: "Try again",
     "open-health": "Open Health",
   };

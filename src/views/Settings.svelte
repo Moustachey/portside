@@ -273,6 +273,8 @@
         onchange={(e) => {
           const v = e.currentTarget.value.trim().toLowerCase().replace(/^\.+/, "");
           update({ siteDomain: v && v !== "ddev.site" ? v : null });
+          // Ask once now, so new sites with this ending don't ask each time.
+          if (v && v !== "ddev.site" && info.os !== "windows") api.applyFix("install-hosts-helper").catch(() => {});
         }}
       />
     </label>

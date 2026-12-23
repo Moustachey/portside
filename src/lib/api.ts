@@ -232,6 +232,7 @@ export type FixId =
   | "install-docker-engine"
   | "install-built-in-engine"
   | "use-running-context"
+  | "install-hosts-helper"
   | "retry"
   | "open-health";
 export type Level = "ok" | "warning" | "problem" | "skipped";
@@ -414,7 +415,10 @@ export const api = {
   listStarters: () => invoke<StarterInfo[]>("list_starters"),
   adminLinks: () => invoke<Record<string, string>>("admin_links"),
   addExistingSite: (folder: string) => invoke<JobStarted>("add_existing_site", { folder }),
+  /** The user name only; the password comes from sitePassword when needed. */
   siteLogin: (name: string) => invoke<SiteLogin | null>("site_login", { name }),
+  sitePassword: (name: string) => invoke<string>("site_password", { name }),
+  listSubfolders: (parent: string) => invoke<string[]>("list_subfolders", { parent }),
   startLogs: (name: string, service: LogService) => invoke<number>("start_logs", { name, service }),
   stopLogs: (streamId: number) => invoke<void>("stop_logs", { streamId }),
   removeSite: (name: string, keepBackup: boolean) => invoke<JobStarted>("remove_site", { name, keepBackup }),

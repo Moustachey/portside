@@ -107,6 +107,13 @@ remove "$DATA"
 remove "$CONFIG"
 remove "$CACHE"
 
+# The helper that adds site addresses without a password, and its sudoers rule.
+if [ -e /usr/local/libexec/portside-hosts ] || [ -e /etc/sudoers.d/portside-hosts ]; then
+  say "  remove Portside's site address helper (asks for your password):"
+  say "    /usr/local/libexec/portside-hosts and /etc/sudoers.d/portside-hosts"
+  run sudo rm -f /usr/local/libexec/portside-hosts /etc/sudoers.d/portside-hosts
+fi
+
 # Site addresses Portside added to the hosts file (lines ending "# added by Portside").
 if grep -q "# added by Portside$" /etc/hosts 2>/dev/null; then
   say "  remove site addresses Portside added to /etc/hosts (asks for your password):"

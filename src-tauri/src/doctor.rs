@@ -37,6 +37,9 @@ pub enum FixId {
     /// Windows: set up Portside's built-in engine (Docker Engine in its own
     /// WSL system). No extra app, no licence.
     InstallBuiltInEngine,
+    /// Let Portside add site addresses without a password each time
+    /// (macOS and Linux).
+    InstallHostsHelper,
     /// Point Docker at an engine that is running (`docker context use`),
     /// when the selected one isn't.
     UseRunningContext,
@@ -115,6 +118,9 @@ pub async fn run(ddev_override: Option<&str>) -> Vec<Check> {
     checks.push(ddev_check);
     checks.push(check_engine(&engine));
     if let Some(c) = check_context(&engine).await {
+        checks.push(c);
+    }
+    if let Some(c) = check_site_addresses().await {
         checks.push(c);
     }
     checks.extend(ports);
@@ -343,6 +349,33 @@ async fn router_ports() -> String {
     .await
     .map(|o| o.stdout)
     .unwrap_or_default()
+}
+
+/// macOS and Linux: whether new addresses outside ddev.site can be added
+/// without a password. Shown only to people who use such addresses.
+async fn check_site_addresses() -> Option<Check> {
+    if cfg!(windows) {
+        return None;
+    }
+    let title = "Site addresses";
+    if crate::hosts::helper_ready().await {
+        return Some(Check::new(
+            "site-addresses",
+            title,
+            Level::Ok,
+            "Portside adds addresses like blog.local without asking for your password.",
+        ));
+    }
+    let hosts = std::fs::read_to_string("/etc/hosts").unwrap_or_default();
+    hosts.lines().any(|l| l.ends_with(crate::hosts::MARK)).then(|| {
+        Check::new(
+            "site-addresses",
+            title,
+            Level::Warning,
+            "Each new address like blog.local asks for your password. Allow Portside to add them without asking (asks once).",
+        )
+        .with_fix(FixId::InstallHostsHelper, "Allow")
+    })
 }
 
 /// Every running container and the ports it publishes, one per line:
@@ -839,6 +872,7 @@ async fn apply_inner(
             }
         }
         FixId::TrustHttps => crate::https::trust().await,
+        FixId::InstallHostsHelper => crate::hosts::install_helper().await,
         FixId::UseRunningContext => {
             let docker = paths::find_executable("docker")
                 .ok_or_else(|| AppError::Fix("Portside can't find Docker.".into()))?;

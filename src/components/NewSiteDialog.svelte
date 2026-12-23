@@ -86,9 +86,34 @@
     dialog.showModal();
     loadStarters();
     api.listKits().then((k) => (kits = k)).catch(() => {});
-    api.sitesFolder().then((p) => (parent ||= p));
+    api.sitesFolder().then(async (p) => {
+      parent ||= p;
+      sitesRoot = p;
+      subfolders = await api.listSubfolders(p).catch(() => []);
+    });
     api.getSettings().then((s) => (domain = s.siteDomain || "ddev.site")).catch(() => {});
   });
+
+  // Where the new site goes: the sites folder, one of its subfolders
+  // (Personal, Work…) or any other folder.
+  let sitesRoot = $state("");
+  let subfolders = $state<string[]>([]);
+  let place = $state("");
+  let custom = $state("");
+  async function choosePlace(value: string) {
+    if (value === "other") {
+      await changeFolder();
+      if (parent && parent !== sitesRoot && !subfolders.some((f) => parent === `${sitesRoot}${sep}${f}`)) {
+        custom = parent;
+        place = "custom";
+      } else {
+        place = parent === sitesRoot ? "" : (parent.split(/[\\/]/).pop() ?? "");
+      }
+      return;
+    }
+    place = value;
+    parent = value === "" ? sitesRoot : value === "custom" ? custom : `${sitesRoot}${sep}${value}`;
+  }
 
   async function changeFolder() {
     const picked = await pickFolder({ directory: true, multiple: false, defaultPath: parent || undefined });
@@ -209,6 +234,19 @@
       {/each}
     </fieldset>
 
+    <div class="field">
+      <label for="site-place">Put it in</label>
+      <div class="row">
+        <select id="site-place" value={place} onchange={(e) => choosePlace(e.currentTarget.value)}>
+          <option value="">{sitesRoot ? sitesRoot.split(/[\\/]/).filter(Boolean).pop() : "Sites"} (your sites folder)</option>
+          {#each subfolders as f (f)}<option value={f}>{f}</option>{/each}
+          {#if custom}<option value="custom">{custom}</option>{/if}
+          <option value="other">Another folder…</option>
+        </select>
+      </div>
+      <span class="hint muted mono selectable">{folder || "…"}</span>
+    </div>
+
     {#if kind === "backup"}
       <div class="field">
         <span>Site files</span>
@@ -253,14 +291,6 @@
         {/if}
       {/if}
     {/if}
-
-    <div class="field">
-      <span>Folder</span>
-      <div class="row">
-        <span class="mono path selectable">{folder || "…"}</span>
-        <button type="button" class="btn" onclick={changeFolder}>Change…</button>
-      </div>
-    </div>
 
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 

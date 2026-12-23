@@ -1452,6 +1452,25 @@ pub async fn open_db_app(
     }
 }
 
+/// Folders inside `parent` that could hold new sites (not sites themselves,
+/// not hidden), for the New site dialog's "Put it in" list.
+#[tauri::command]
+pub fn list_subfolders(parent: String) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(&parent)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().is_dir())
+                .filter(|e| !e.path().join(".ddev").join("config.yaml").exists())
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| !n.starts_with('.'))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by_key(|n| n.to_lowercase());
+    out.truncate(60);
+    out
+}
+
 fn packs_dir(app: &AppHandle) -> AppResult<PathBuf> {
     Ok(app.path().app_data_dir()?.join("packs"))
 }
@@ -1885,7 +1904,25 @@ pub async fn add_existing_site(
 /// The saved admin login for a site Portside created, if any.
 #[tauri::command]
 pub fn site_login(app: AppHandle, name: String) -> AppResult<Option<SiteLogin>> {
-    Ok(Logins::new(&app.path().app_data_dir()?).get(&name))
+    // The list only needs to know there is a login: the password is read
+    // (from the keychain) only when the person asks for it.
+    Ok(Logins::new(&app.path().app_data_dir()?)
+        .user(&name)
+        .map(|user| SiteLogin {
+            user,
+            password: String::new(),
+        }))
+}
+
+/// A site's saved admin password, for the Password button.
+#[tauri::command]
+pub fn site_password(app: AppHandle, name: String) -> AppResult<String> {
+    Logins::new(&app.path().app_data_dir()?)
+        .get(&name)
+        .map(|l| l.password)
+        .ok_or_else(|| {
+            AppError::Fix("Portside couldn't read the saved password for this site.".into())
+        })
 }
 
 /// Finish setting up a new site after a failed step (the Try again button).

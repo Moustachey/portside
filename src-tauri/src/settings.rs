@@ -130,10 +130,14 @@ impl Settings {
             ));
         }
         if !ACCENTS.contains(&self.accent.as_str()) {
-            return Err(AppError::InvalidSettings("Pick a colour from the list.".into()));
+            return Err(AppError::InvalidSettings(
+                "Pick a colour from the list.".into(),
+            ));
         }
         if self.custom_css.len() > 50_000 {
-            return Err(AppError::InvalidSettings("Custom CSS is limited to 50,000 characters.".into()));
+            return Err(AppError::InvalidSettings(
+                "Custom CSS is limited to 50,000 characters.".into(),
+            ));
         }
         if let Some(d) = &self.site_domain {
             if !crate::hosts::valid_tld(d) {

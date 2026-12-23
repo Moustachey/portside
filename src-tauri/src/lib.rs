@@ -159,6 +159,8 @@ pub fn run() {
             commands::create_site,
             commands::add_existing_site,
             commands::site_login,
+            commands::site_password,
+            commands::list_subfolders,
             commands::resume_site,
             commands::list_starters,
             commands::admin_links,
