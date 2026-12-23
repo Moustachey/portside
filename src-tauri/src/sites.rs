@@ -301,6 +301,37 @@ pub fn config_name(yaml: &str) -> Option<String> {
     })
 }
 
+/// A site's DDEV name the way DDEV works it out: `config.yaml`, then any
+/// `config.*.yaml` overrides in name order (a later one wins), then the
+/// folder name.
+pub fn site_name(dir: &Path) -> String {
+    let ddev = dir.join(".ddev");
+    let mut name = std::fs::read_to_string(ddev.join("config.yaml"))
+        .ok()
+        .and_then(|y| config_name(&y));
+    let mut extra: Vec<PathBuf> = std::fs::read_dir(&ddev)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| {
+                    p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                        n.starts_with("config.") && n.ends_with(".yaml") && n != "config.yaml"
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    extra.sort();
+    for file in extra {
+        if let Some(n) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|y| config_name(&y))
+        {
+            name = Some(n);
+        }
+    }
+    name.unwrap_or_else(|| name_from_folder(dir))
+}
+
 /// DDEV's own fallback when config.yaml has no name: the folder name,
 /// lower case, with anything but letters, digits and dashes made a dash.
 pub fn name_from_folder(dir: &Path) -> String {
@@ -341,9 +372,8 @@ pub fn scan(root: &Path) -> Vec<FoundSite> {
         }
         let config = dir.join(".ddev").join("config.yaml");
         if config.is_file() {
-            let yaml = std::fs::read_to_string(&config).unwrap_or_default();
             out.push(FoundSite {
-                name: config_name(&yaml).unwrap_or_else(|| name_from_folder(&dir)),
+                name: site_name(&dir),
                 approot: dir.display().to_string(),
                 known: false,
             });
@@ -403,9 +433,22 @@ pub fn register(list_path: &Path, sites: &[FoundSite]) -> AppResult<Registered> 
     if yaml.trim() == "{}" {
         yaml.clear();
     }
-    let existing = parse_registered(&yaml);
     let same =
         |a: &str, b: &str| a.trim_end_matches(['/', '\\']) == b.trim_end_matches(['/', '\\']);
+    // The same folder listed under another name (an older, wrong guess at
+    // its name) makes DDEV refuse to start it: drop that entry first.
+    let mut removed_stale = false;
+    for (name, root) in parse_registered(&yaml) {
+        let root = root.replace("''", "'");
+        if sites
+            .iter()
+            .any(|s| s.name != name && same(&root, &s.approot))
+        {
+            yaml = remove_entry(&yaml, &name);
+            removed_stale = true;
+        }
+    }
+    let existing = parse_registered(&yaml);
     let mut added = Vec::new();
     let mut skipped = Vec::new();
     for site in sites {
@@ -434,7 +477,7 @@ pub fn register(list_path: &Path, sites: &[FoundSite]) -> AppResult<Registered> 
             added.push(site.name.clone());
         }
     }
-    if !added.is_empty() {
+    if !added.is_empty() || removed_stale {
         if let Some(dir) = list_path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -469,10 +512,12 @@ pub fn sync_folders(list_path: &Path, folders: &[PathBuf]) -> AppResult<SyncResu
         }
         let found: Vec<FoundSite> = scan(folder)
             .into_iter()
+            // New sites, and listed sites whose name has changed (register
+            // swaps the old name for the new one).
             .filter(|f| {
                 !registered
                     .iter()
-                    .any(|(n, r)| n == &f.name || norm(&r.replace("''", "'")) == norm(&f.approot))
+                    .any(|(n, r)| n == &f.name && norm(&r.replace("''", "'")) == norm(&f.approot))
             })
             .collect();
         if !found.is_empty() {
@@ -493,9 +538,20 @@ pub fn sync_folders(list_path: &Path, folders: &[PathBuf]) -> AppResult<SyncResu
 
 pub fn unregister(list_path: &Path, name: &str) -> AppResult<bool> {
     let yaml = std::fs::read_to_string(list_path).unwrap_or_default();
+    let out = remove_entry(&yaml, name);
+    let found = out != yaml && out.trim_end() != yaml.trim_end();
+    if found {
+        let tmp = list_path.with_extension("yaml.portside-tmp");
+        std::fs::write(&tmp, out)?;
+        std::fs::rename(&tmp, list_path)?;
+    }
+    Ok(found)
+}
+
+/// `project_list.yaml` text without the entry called `name`.
+fn remove_entry(yaml: &str, name: &str) -> String {
     let mut out = String::new();
     let mut skipping = false;
-    let mut found = false;
     for line in yaml.lines() {
         let top = !line.starts_with([' ', '\t']) && !line.trim().is_empty();
         if top {
@@ -504,19 +560,13 @@ pub fn unregister(list_path: &Path, name: &str) -> AppResult<bool> {
                 .trim_end_matches(':')
                 .trim_matches(['"', '\'']);
             skipping = key == name && line.trim_end().ends_with(':');
-            found |= skipping;
         }
         if !skipping {
             out.push_str(line);
             out.push('\n');
         }
     }
-    if found {
-        let tmp = list_path.with_extension("yaml.portside-tmp");
-        std::fs::write(&tmp, out)?;
-        std::fs::rename(&tmp, list_path)?;
-    }
-    Ok(found)
+    out
 }
 
 /// Sites Portside created itself (so it may delete them), kept in its own
@@ -836,6 +886,42 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["mine", "a"], "sites outside the folder stay");
         assert!(watched.join("Work/b").is_dir(), "files are never touched");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn site_name_follows_ddev_overrides() {
+        let root = tmp("names");
+        std::fs::create_dir_all(root.join("x.local/.ddev")).unwrap();
+        std::fs::write(root.join("x.local/.ddev/config.yaml"), "type: php\n").unwrap();
+        assert_eq!(site_name(&root.join("x.local")), "x.local");
+        std::fs::write(root.join("x.local/.ddev/config.local.yaml"), "name: real\n").unwrap();
+        assert_eq!(site_name(&root.join("x.local")), "real");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn register_replaces_a_stale_name_for_the_same_folder() {
+        let root = tmp("stale");
+        std::fs::create_dir_all(&root).unwrap();
+        let list = root.join("project_list.yaml");
+        std::fs::write(
+            &list,
+            "old-guess:\n    approot: '/s/site'\nother:\n    approot: '/s/other'\n",
+        )
+        .unwrap();
+        let site = FoundSite {
+            name: "real".into(),
+            approot: "/s/site".into(),
+            known: false,
+        };
+        let (added, _) = register(&list, &[site]).unwrap();
+        assert_eq!(added, vec!["real"]);
+        let names: Vec<String> = parse_registered(&std::fs::read_to_string(&list).unwrap())
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(names, vec!["other", "real"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
