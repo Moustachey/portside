@@ -19,6 +19,19 @@
   let kind = $state<SiteTemplate>("php");
   let starters = $state<StarterInfo[]>([]);
   let parent = $state("");
+  let archive = $state("");
+  let database = $state("");
+  async function pickArchive() {
+    const f = await pickFolder({ multiple: false, directory: false, filters: [{ name: "Site files", extensions: ["zip", "gz", "tgz", "tar"] }] });
+    if (typeof f === "string") {
+      archive = f;
+      if (!name) name = slug(f.split(/[\\/]/).pop()?.replace(/\.(zip|tar\.gz|tgz|tar)$/i, "") ?? "");
+    }
+  }
+  async function pickDatabase() {
+    const f = await pickFolder({ multiple: false, directory: false, filters: [{ name: "Database", extensions: ["sql", "gz", "zip"] }] });
+    if (typeof f === "string") database = f;
+  }
   // Starter choices (from its Pack) and an optional login of the person's own.
   let chosen = $state<Record<string, string>>({});
   let ownLogin = $state(false);
@@ -36,6 +49,7 @@
   const kinds = $derived<KindOption[]>([
     { id: "php", label: "PHP", hint: "An empty PHP site with a starter page." },
     { id: "static", label: "Static HTML", hint: "Plain HTML, CSS and JavaScript files." },
+    { id: "backup", label: "From a backup", hint: "Your site's files (.zip, .tar.gz) and its database, if you have one." },
     ...starters.map((st) => ({ id: st.key, label: st.label, hint: st.description, starter: st })),
   ]);
 
@@ -98,6 +112,21 @@
     }
     busy = true;
     error = null;
+    if (kind === "backup") {
+      try {
+        if (!archive) throw new Error("Pick the backup of the site's files.");
+        const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
+        const made = await api.importBackup(finalName, archive, database || null, siteDomain, parent || null);
+        jobs.add(made.job, `Setting up ${finalName} from a backup`, { project: finalName });
+        onCreated(finalName, null);
+        dialog.close();
+      } catch (e) {
+        error = errorMessage(e);
+      } finally {
+        busy = false;
+      }
+      return;
+    }
     try {
       const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
       const options: Record<string, string> = {};
@@ -162,6 +191,23 @@
         {@render kindOption(k)}
       {/each}
     </fieldset>
+
+    {#if kind === "backup"}
+      <div class="field">
+        <span>Site files</span>
+        <div class="row">
+          <span class="mono path selectable">{archive || "A .zip, .tar.gz or .tar file"}</span>
+          <button type="button" class="btn" onclick={pickArchive}>Choose…</button>
+        </div>
+      </div>
+      <div class="field">
+        <span>Database <span class="muted">(optional)</span></span>
+        <div class="row">
+          <span class="mono path selectable">{database || "Found in the backup, if it has one .sql file at the top"}</span>
+          <button type="button" class="btn" onclick={pickDatabase}>Choose…</button>
+        </div>
+      </div>
+    {/if}
 
     {#if starter}
       {#each starter.options as o (o.id)}

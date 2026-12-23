@@ -162,6 +162,37 @@ pub struct Snapshot {
     pub note: String,
 }
 
+/// The VS Code debug configuration for Xdebug in DDEV (port 9003, files
+/// served from /var/www/html in the web container).
+pub const LAUNCH_CONFIG: &str = r#"{
+  "name": "Listen for Xdebug (DDEV)",
+  "type": "php",
+  "request": "launch",
+  "port": 9003,
+  "hostname": "0.0.0.0",
+  "pathMappings": {
+    "/var/www/html": "${workspaceFolder}"
+  }
+}"#;
+
+/// A whole launch.json with that configuration.
+pub const LAUNCH_FILE: &str = r#"{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Listen for Xdebug (DDEV)",
+      "type": "php",
+      "request": "launch",
+      "port": 9003,
+      "hostname": "0.0.0.0",
+      "pathMappings": {
+        "/var/www/html": "${workspaceFolder}"
+      }
+    }
+  ]
+}
+"#;
+
 /// Snapshot names: letters, digits, dash, underscore and dot.
 pub fn valid_snapshot_name(name: &str) -> bool {
     (1..=80).contains(&name.len())
@@ -391,6 +422,13 @@ mod tests {
 
     fn args(steps: &[Step]) -> Vec<String> {
         steps.iter().map(|s| s.args.join(" ")).collect()
+    }
+
+    #[test]
+    fn launch_file_is_json() {
+        let v: serde_json::Value = serde_json::from_str(LAUNCH_FILE).unwrap();
+        assert_eq!(v["configurations"][0]["port"], 9003);
+        let _: serde_json::Value = serde_json::from_str(LAUNCH_CONFIG).unwrap();
     }
 
     #[test]

@@ -42,6 +42,9 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Xdebug on and off per site
 - [x] DDEV's global settings without a terminal: ports, faster file syncing, usage data
 - [x] Accent colours and custom CSS for Portside itself
+- [x] New site from a backup (files archive plus database) and copy a site under a new name
+- [x] Set up step debugging in VS Code or Cursor with one click
+- [x] Find and delete old snapshots across all sites to free up space
 - [x] Command palette (Cmd+K on macOS, Ctrl+K elsewhere) and keyboard shortcuts
 - [ ] Signed installers for macOS, Windows and Linux
 

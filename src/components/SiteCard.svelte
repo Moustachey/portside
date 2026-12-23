@@ -13,6 +13,7 @@
   import DatabaseDialog from "./DatabaseDialog.svelte";
   import SiteSettingsDialog from "./SiteSettingsDialog.svelte";
   import AddonsDialog from "./AddonsDialog.svelte";
+  import DuplicateDialog from "./DuplicateDialog.svelte";
   import { tick } from "svelte";
   import { projectTypeLabel } from "../lib/labels";
   import { ui } from "../lib/mode.svelte";
@@ -89,6 +90,7 @@
   let showDatabase = $state(false);
   let showSettings = $state(false);
   let showAddons = $state(false);
+  let showDuplicate = $state(false);
   let menu = $state<HTMLDivElement>();
   let moreButton = $state<HTMLButtonElement>();
 
@@ -232,6 +234,7 @@
           <button role="menuitem" onclick={() => choose(() => (showSettings = true))} disabled={busy}>Site settings…</button>
           <button role="menuitem" onclick={() => choose(() => (showAddons = true))}>Add-ons…</button>
           <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
+          <button role="menuitem" onclick={() => choose(() => (showDuplicate = true))} disabled={busy}>Copy site…</button>
           <button role="menuitem" onclick={() => choose(() => (showRename = true))} disabled={busy}>
             Rename…
           </button>
@@ -251,6 +254,9 @@
   {/if}
   {#if showDatabase}
     <DatabaseDialog {project} onClose={() => (showDatabase = false)} />
+  {/if}
+  {#if showDuplicate}
+    <DuplicateDialog {project} onClose={() => (showDuplicate = false)} onDone={() => onRefresh?.()} />
   {/if}
   {#if showAddons}
     <AddonsDialog {project} onClose={() => (showAddons = false)} />

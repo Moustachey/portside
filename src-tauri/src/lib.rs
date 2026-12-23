@@ -6,6 +6,7 @@
 
 mod addons;
 mod apps;
+mod backup;
 mod commands;
 mod dbtools;
 mod ddev;
@@ -203,6 +204,10 @@ pub fn run() {
             commands::addon_remove,
             commands::global_settings,
             commands::set_global_settings,
+            commands::import_backup,
+            commands::duplicate_site,
+            commands::setup_editor_debugging,
+            commands::all_snapshots,
             commands::set_site_config,
             commands::set_site_browser,
             commands::rename_site,

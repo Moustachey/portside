@@ -1017,6 +1017,268 @@ pub async fn set_global_settings(
     }
 }
 
+/// Domain checks shared by new sites, backups and copies.
+fn clean_domain(domain: Option<String>, settings: &Settings) -> AppResult<Option<String>> {
+    let domain = domain
+        .or(settings.site_domain.clone())
+        .map(|d| d.trim().trim_start_matches('.').to_lowercase())
+        .filter(|d| !d.is_empty() && d != crate::hosts::DEFAULT_TLD);
+    if let Some(d) = &domain {
+        if !crate::hosts::valid_tld(d) {
+            return Err(AppError::InvalidSettings(
+                "Use a domain like local or test: lower case letters, numbers, dashes and dots."
+                    .into(),
+            ));
+        }
+    }
+    Ok(domain)
+}
+
+async fn name_is_free(bin: &std::path::Path, name: &str) -> AppResult<()> {
+    sites::validate_new_name(name)?;
+    if ddev::list(bin).await?.iter().any(|p| p.name == name) || owned_elsewhere(name) {
+        return Err(AppError::InvalidSettings(format!(
+            "You already have a site called \"{name}\". Pick another name."
+        )));
+    }
+    Ok(())
+}
+
+/// The first `ddev config` of a site made from files: its new name and
+/// domain, and no extra addresses copied from somewhere else.
+fn config_step(dir: &std::path::Path, name: &str, domain: Option<&str>, fresh: bool) -> ddev::Step {
+    let mut args = vec!["config".to_string()];
+    if fresh {
+        args.push("--auto".into());
+    }
+    args.push(format!("--project-name={name}"));
+    args.push("--additional-fqdns=".into());
+    args.push("--additional-hostnames=".into());
+    if let Some(d) = domain {
+        args.push(format!("--project-tld={d}"));
+    }
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    ddev::Step::new(&refs).in_dir(dir)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FromFiles {
+    job: JobStarted,
+    folder: String,
+    files: usize,
+    /// The database Portside will import ("" when none).
+    database: String,
+}
+
+/// A new site from a backup: unpack the code archive, set it up with DDEV
+/// (type detected), start it and import the database (the given file, or a
+/// single .sql/.sql.gz at the top of the archive).
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn import_backup(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    archive: String,
+    database: Option<String>,
+    domain: Option<String>,
+    parent: Option<String>,
+) -> AppResult<FromFiles> {
+    let settings = current_settings(&state);
+    let domain = clean_domain(domain, &settings)?;
+    let archive = PathBuf::from(archive);
+    if !archive.is_file() || crate::backup::archive_kind(&archive.to_string_lossy()).is_none() {
+        return Err(AppError::InvalidSettings(
+            "Pick a .zip, .tar.gz or .tar backup of the site's files.".into(),
+        ));
+    }
+    let database = database.filter(|d| !d.is_empty()).map(PathBuf::from);
+    if let Some(db) = &database {
+        if !db.is_file() || !crate::dbtools::importable(&db.to_string_lossy()) {
+            return Err(AppError::InvalidSettings(
+                "Pick a database file: .sql, .sql.gz, .zip or similar.".into(),
+            ));
+        }
+    }
+    let bin = ddev_binary(&state)?;
+    name_is_free(&bin, &name).await?;
+    if let Some(d) = &domain {
+        crate::hosts::add(&crate::hosts::missing(&[format!("{name}.{d}")]).await).await?;
+    }
+    let parent = parent
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| effective_sites_folder(&settings));
+    let dir = sites::prepare_folder(&parent, &name)?;
+    let (src, dest) = (archive.clone(), dir.clone());
+    let files = tauri::async_runtime::spawn_blocking(move || crate::backup::extract(&src, &dest))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+    let db = database.or_else(|| crate::backup::find_dump(&dir));
+    sites::CreatedSites::new(&app.path().app_data_dir()?).add(&name, &dir)?;
+    let fresh = !dir.join(".ddev").join("config.yaml").exists();
+    let mut steps = vec![
+        config_step(&dir, &name, domain.as_deref(), fresh),
+        ddev::Step::new(&["start", "-y"]).in_dir(&dir),
+    ];
+    if let Some(db) = &db {
+        let path = ddev_path(&bin, &db.to_string_lossy())?;
+        steps.push(ddev::Step::new(&["import-db", &format!("--file={path}")]).in_dir(&dir));
+    }
+    log::info!("{name}: from backup ({files} files)");
+    let job = start_job(&app, bin, steps)?;
+    Ok(FromFiles {
+        job,
+        folder: dir.display().to_string(),
+        files,
+        database: db.map(|d| d.display().to_string()).unwrap_or_default(),
+    })
+}
+
+/// A copy of a site under a new name: files copied next to the original,
+/// the database carried over with an export and import.
+#[tauri::command]
+pub async fn duplicate_site(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    new_name: String,
+    domain: Option<String>,
+) -> AppResult<FromFiles> {
+    let settings = current_settings(&state);
+    let domain = clean_domain(domain, &settings)?;
+    let bin = ddev_binary(&state)?;
+    let (project, src) = site_folder(&bin, &name).await?;
+    name_is_free(&bin, &new_name).await?;
+    if let Some(file) = sites::name_override(&src) {
+        return Err(AppError::Fix(format!(
+            "This site's name is set in .ddev/{file}, so a copy would get the same name. Copy the folder yourself and change that file."
+        )));
+    }
+    if let Some(d) = &domain {
+        crate::hosts::add(&crate::hosts::missing(&[format!("{new_name}.{d}")]).await).await?;
+    }
+    let parent = src
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| effective_sites_folder(&settings));
+    let dir = sites::prepare_folder(&parent, &new_name)?;
+    let (from, to) = (src.clone(), dir.clone());
+    let files = tauri::async_runtime::spawn_blocking(move || crate::backup::copy_site(&from, &to))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+    sites::CreatedSites::new(&app.path().app_data_dir()?).add(&new_name, &dir)?;
+    let yaml = std::fs::read_to_string(src.join(".ddev").join("config.yaml")).unwrap_or_default();
+    let dump = dir.join(".ddev").join(format!("{name}-copy.sql.gz"));
+    let dump_path = ddev_path(&bin, &dump.to_string_lossy())?;
+    let mut steps = Vec::new();
+    let with_db = sites::uses_database(&yaml);
+    if with_db {
+        steps.push(ddev::Step::new(&["start", "-y"]).in_dir(&src));
+        steps.push(ddev::Step::new(&["export-db", &format!("--file={dump_path}")]).in_dir(&src));
+    }
+    steps.push(config_step(&dir, &new_name, domain.as_deref(), false));
+    steps.push(ddev::Step::new(&["start", "-y"]).in_dir(&dir));
+    if with_db {
+        steps.push(ddev::Step::new(&["import-db", &format!("--file={dump_path}")]).in_dir(&dir));
+    }
+    log::info!("copying {} to {new_name} ({files} files)", project.name);
+    let job = start_job(&app, bin, steps)?;
+    Ok(FromFiles {
+        job,
+        folder: dir.display().to_string(),
+        files,
+        database: if with_db {
+            dump.display().to_string()
+        } else {
+            String::new()
+        },
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DebugSetup {
+    /// created, present or manual
+    result: &'static str,
+    path: String,
+    /// For "manual": the configuration to add by hand.
+    snippet: String,
+}
+
+/// Set up VS Code (and editors that read its files, such as Cursor) to
+/// debug this site with Xdebug: adds .vscode/launch.json when there's none.
+#[tauri::command]
+pub async fn setup_editor_debugging(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<DebugSetup> {
+    sandbox_allows(&app, &name, "changed")?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let path = dir.join(".vscode").join("launch.json");
+    let snippet = crate::dbtools::LAUNCH_CONFIG.to_string();
+    let shown = path.display().to_string();
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let result = if existing.contains("/var/www/html") {
+            "present"
+        } else {
+            "manual"
+        };
+        return Ok(DebugSetup {
+            result,
+            path: shown,
+            snippet,
+        });
+    }
+    std::fs::create_dir_all(dir.join(".vscode"))?;
+    std::fs::write(&path, crate::dbtools::LAUNCH_FILE)?;
+    log::info!("{name}: added .vscode/launch.json");
+    Ok(DebugSetup {
+        result: "created",
+        path: shown,
+        snippet,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteSnapshot {
+    site: String,
+    #[serde(flatten)]
+    snapshot: crate::dbtools::Snapshot,
+}
+
+/// Every snapshot of every site, for cleaning up space.
+#[tauri::command]
+pub async fn all_snapshots(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+) -> AppResult<Vec<SiteSnapshot>> {
+    let bin = ddev_binary(&state)?;
+    let projects = ddev::list(&bin).await?;
+    let notes = crate::dbtools::Notes::new(&app.path().app_data_dir()?);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out: Vec<SiteSnapshot> = projects
+            .iter()
+            .flat_map(|p| {
+                crate::dbtools::list(std::path::Path::new(&p.approot), &notes)
+                    .into_iter()
+                    .map(|snapshot| SiteSnapshot {
+                        site: p.name.clone(),
+                        snapshot,
+                    })
+            })
+            .collect();
+        out.sort_by_key(|s| s.snapshot.created);
+        out
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
+}
+
 fn packs_dir(app: &AppHandle) -> AppResult<PathBuf> {
     Ok(app.path().app_data_dir()?.join("packs"))
 }

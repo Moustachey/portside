@@ -18,6 +18,21 @@
   let packSettings = $state<PackSetting[]>([]);
   let packPick = $state<Record<string, string>>({});
   let xdebug = $state<boolean | null>(null);
+  let debugNote = $state<{ text: string; snippet?: string } | null>(null);
+
+  async function setupDebugging() {
+    try {
+      const r = await api.setupEditorDebugging(project.name);
+      debugNote =
+        r.result === "created"
+          ? { text: `Added ${r.path}. In your editor, start "Listen for Xdebug (DDEV)" (needs the PHP Debug extension).` }
+          : r.result === "present"
+            ? { text: `${r.path} is already set up for DDEV.` }
+            : { text: `${r.path} already exists, so Portside didn't change it. Add this to its "configurations":`, snippet: r.snippet };
+    } catch (err) {
+      error = errorMessage(err);
+    }
+  }
 
   async function toggleXdebug(on: boolean) {
     try {
@@ -154,6 +169,11 @@
           />
           <span>Xdebug (step debugging) <span class="muted small">{running ? "On until the site restarts. Slows the site while on." : "Start the site to use Xdebug."}</span></span>
         </label>
+        <button type="button" class="btn small-btn" onclick={setupDebugging}>Set up debugging in VS Code or Cursor</button>
+        {#if debugNote}
+          <p class="muted small" role="status">{debugNote.text}</p>
+          {#if debugNote.snippet}<pre class="mono selectable snippet">{debugNote.snippet}</pre>{/if}
+        {/if}
       </div>
 
       {#each packSettings as p (p.id)}
@@ -218,6 +238,18 @@
   }
   textarea {
     resize: vertical;
+  }
+  .small-btn {
+    align-self: flex-start;
+    margin-top: var(--ps-space-1);
+  }
+  .snippet {
+    margin: 0;
+    padding: var(--ps-space-2);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-surface-2);
+    font-size: var(--ps-font-size-sm);
+    overflow: auto;
   }
   .check {
     display: flex;

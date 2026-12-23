@@ -312,6 +312,14 @@ export interface GlobalSettings {
   instrumentation: boolean;
 }
 
+export interface FromFiles {
+  job: JobStarted;
+  folder: string;
+  files: number;
+  /** The database being imported ("" when none). */
+  database: string;
+}
+
 export interface PackSetting {
   id: string;
   label: string;
@@ -365,6 +373,18 @@ export const api = {
   addonRemove: (name: string, addon: string) => invoke<JobStarted>("addon_remove", { name, addon }),
   globalSettings: () => invoke<GlobalSettings & { portsLocked: boolean }>("global_settings"),
   setGlobalSettings: (settings: GlobalSettings) => invoke<string>("set_global_settings", { settings }),
+  importBackup: (
+    name: string,
+    archive: string,
+    database: string | null,
+    domain: string | null,
+    parent: string | null,
+  ) => invoke<FromFiles>("import_backup", { name, archive, database, domain, parent }),
+  duplicateSite: (name: string, newName: string, domain: string | null) =>
+    invoke<FromFiles>("duplicate_site", { name, newName, domain }),
+  setupEditorDebugging: (name: string) =>
+    invoke<{ result: "created" | "present" | "manual"; path: string; snippet: string }>("setup_editor_debugging", { name }),
+  allSnapshots: () => invoke<(Snapshot & { site: string })[]>("all_snapshots"),
   packSiteSettings: (name: string) => invoke<PackSetting[]>("pack_site_settings", { name }),
   applyPackSetting: (name: string, id: string, value: string) =>
     invoke<JobStarted>("apply_pack_setting", { name, id, value }),
