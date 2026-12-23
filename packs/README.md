@@ -35,6 +35,7 @@ Each Pack is a folder with a `pack.json` at its root:
 
 | `starters` | Optional. One-click starter sites for the New site dialog (see below). Needs the `run-ddev` permission. |
 | `adminLinks` | Optional. Admin area path per DDEV project type, for the site card's Admin button, e.g. `{ "craftcms": "/admin" }`. |
+| `adminLogin` | Optional. One-click admin login per DDEV project type (see below). |
 
 ### Starters
 
@@ -61,9 +62,31 @@ The core app only knows PHP and static HTML sites. Every other kind of site come
   remembers an admin login, and hides the password in "Copy as DDEV command").
 - `doneWhen` is a path inside the site folder that exists once the step has finished. Try again skips those steps.
 
+### One-click admin login
+
+For sites Portside created with a saved admin login, a Pack can make the Admin button log the person in:
+
+```json
+"adminLogin": {
+  "example": {
+    "files": { "path/inside/site/login-helper.php": "files/login-helper.php" },
+    "args": ["php", "login-token.php", "{user}", "{tokenHash}"],
+    "path": "/?login-token={token}"
+  }
+}
+```
+
+- Portside makes a random single-use token, copies `files` from the Pack into the site folder (only when they
+  changed), runs the `ddev` command in `args` with `{user}` and `{tokenHash}` (the token's SHA-256, in hex), then
+  opens the site address plus `path` with `{token}` filled in. The token itself is never logged.
+- The command must be one of `wp`, `drush`, `artisan`, `craft`, `magento`, `typo3`, `console`, `php`, `exec`.
+- Needs `run-ddev`, plus `write-project-files` when there are `files`.
+- Helpers should only work inside DDEV (check the `IS_DDEV_PROJECT` environment variable), accept each token
+  once, and let it expire within a few minutes.
+
 Where Portside looks:
 
-- **Built-in Packs**: folders here in `packs/`, compiled into the app. Current: `hello` (sample), `laravel` and `wordpress`. Each adds a one-click starter; the `wordpress` Pack also adds an Admin button.
+- **Built-in Packs**: folders here in `packs/`, compiled into the app. Current: `hello` (sample), `laravel` and `wordpress`. Each adds a one-click starter; the `wordpress` Pack also adds an Admin button with one-click login.
 - **Your own Packs**: `packs/<id>/pack.json` inside Portside's data folder (see Settings > Packs).
 
-Stage 0 only lists, checks and switches Packs on or off. Running Pack code arrives in a later stage.
+Packs are data only: Portside runs their steps itself and never loads code from a Pack into the app. Pack panels in the app arrive in a later stage.

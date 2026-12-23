@@ -9,6 +9,7 @@ mod error;
 mod https;
 mod installer;
 mod logs;
+mod mail;
 mod packs;
 mod paths;
 mod process;
@@ -111,6 +112,9 @@ pub fn run() {
                     tauri::async_runtime::spawn(wsl::ensure_current(handle));
                 }
             }
+            // Sandbox sites keep the addresses and router ports the
+            // developer's own DDEV gives them.
+            devmode::inherit_global_settings();
             app.manage(SettingsState(Mutex::new(settings.clone())));
             app.manage(logs::LogStreams::default());
             // A missing tray (e.g. a Linux desktop without tray support) must
@@ -165,6 +169,12 @@ pub fn run() {
             commands::run_action,
             commands::command_preview,
             commands::open_project_folder,
+            commands::rename_site,
+            commands::admin_login_types,
+            commands::admin_login,
+            commands::mail_list,
+            commands::mail_message,
+            commands::mail_clear,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Portside")

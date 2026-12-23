@@ -9,7 +9,7 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Create a site: PHP, static HTML, or a one-click starter from a Pack (Laravel and WordPress so far)
 - [x] Add a folder you already have as a site
 - [x] Detects operating system settings that block Docker (Windows WSL and virtualisation, macOS virtual machines, Linux docker group and service) and shows what to do first, with one-click fixes where possible
-- [x] Health page with fixes in one click (start Docker, free up web ports, trust HTTPS on Windows)
+- [x] Health page with fixes in one click (start Docker, free up web ports, trust HTTPS)
 - [x] Plain-English explanations when something fails, with a fix or Try again
 - [x] Menu bar / system tray, light and dark themes, settings export and import
 - [x] Packs: optional features, all off by default
@@ -22,11 +22,11 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [ ] Built-in engine on macOS: Lima, free and open source (OrbStack stays recommended for personal use)
 - [x] Trust HTTPS on macOS and Linux without a terminal (the system's own password window)
 - [x] Live site logs (web server, PHP and database) with search
-- [ ] Built-in mail inbox (Mailpit)
+- [x] Built-in mail inbox: read the emails a site sends without leaving the app
 - [x] Remove a site, with a database backup first (files are always kept)
-- [ ] Rename sites
+- [x] Rename sites (the database comes along, with a snapshot kept)
 - [x] Remember admin logins in the system keychain (macOS, Windows)
-- [ ] One-click admin login
+- [x] One-click admin login for sites Portside created (from Packs)
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next

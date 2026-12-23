@@ -38,6 +38,32 @@ export interface Project {
 
 export type Action = "start" | "stop" | "restart" | "start-all" | "stop-all" | "poweroff";
 
+export interface MailSummary {
+  id: string;
+  from: string;
+  to: string;
+  subject: string;
+  snippet: string;
+  created: string;
+  read: boolean;
+}
+
+export interface Inbox {
+  total: number;
+  messages: MailSummary[];
+}
+
+export interface MailMessage {
+  id: string;
+  from: string;
+  to: string;
+  subject: string;
+  date: string;
+  text: string;
+  html: string;
+  attachments: string[];
+}
+
 export interface JobStarted {
   jobId: number;
   command: string;
@@ -202,6 +228,13 @@ export const api = {
   startLogs: (name: string, service: LogService) => invoke<number>("start_logs", { name, service }),
   stopLogs: (streamId: number) => invoke<void>("stop_logs", { streamId }),
   removeSite: (name: string, keepBackup: boolean) => invoke<JobStarted>("remove_site", { name, keepBackup }),
+  renameSite: (name: string, newName: string, folder: string, snapshot?: string) =>
+    invoke<JobStarted & { snapshot: string }>("rename_site", { name, newName, folder, snapshot: snapshot ?? null }),
+  adminLoginTypes: () => invoke<string[]>("admin_login_types"),
+  adminLogin: (name: string) => invoke<string>("admin_login", { name }),
+  mailList: (name: string) => invoke<Inbox>("mail_list", { name }),
+  mailMessage: (name: string, id: string) => invoke<MailMessage>("mail_message", { name, id }),
+  mailClear: (name: string) => invoke<void>("mail_clear", { name }),
   openLogsFolder: () => invoke<void>("open_logs_folder"),
   diagnostics: () => invoke<{ path: string; text: string }>("diagnostics"),
   frontendLog: (message: string) => invoke<void>("frontend_log", { message }),

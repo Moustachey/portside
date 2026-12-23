@@ -18,6 +18,7 @@
     onGlobalAction,
     onError,
     adminLinks,
+    loginTypes = [],
     onPacksChanged,
     creating = $bindable(false),
     sandbox = false,
@@ -30,6 +31,7 @@
     onGlobalAction: (action: Action) => void;
     onError: (msg: string) => void;
     adminLinks: Record<string, string>;
+    loginTypes?: string[];
     onPacksChanged: () => void;
     creating?: boolean;
     sandbox?: boolean;
@@ -172,7 +174,7 @@
     {#if projects.length}
       <div class="grid">
         {#each shown as project (project.name)}
-          <SiteCard {project} {onError} {adminLinks} {onRefresh} />
+          <SiteCard {project} {onError} {adminLinks} {loginTypes} {onRefresh} />
         {/each}
       </div>
     {/if}
@@ -188,7 +190,7 @@
   {:else}
     <div class="grid">
       {#each shown as project (project.name)}
-        <SiteCard {project} {onError} {adminLinks} {onRefresh} />
+        <SiteCard {project} {onError} {adminLinks} {loginTypes} {onRefresh} />
       {/each}
     </div>
   {/if}

@@ -125,6 +125,123 @@ pub fn sandbox_projects() -> Option<Vec<String>> {
     Some(parse_project_list(&yaml))
 }
 
+/// Where the developer's own DDEV keeps its global settings (outside the
+/// sandbox), most likely first. Read only: Portside never writes there.
+fn own_global_dirs() -> Vec<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let xdg = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
+    vec![home.join(".ddev"), xdg.join("ddev")]
+}
+
+/// Global settings that decide a site's web addresses and router ports.
+/// The sandbox copies them from the developer's own DDEV, so sites keep
+/// the addresses they really have (for example a custom `project_tld`)
+/// and share the one DDEV router without a clash.
+pub const INHERITED_KEYS: &[&str] = &[
+    "project_tld",
+    "router_http_port",
+    "router_https_port",
+    "mailpit_http_port",
+    "mailpit_https_port",
+    "router_bind_all_interfaces",
+];
+
+/// Top-level `key: value` lines for `keys` in a DDEV global config.
+pub fn top_level_values(yaml: &str, keys: &[&str]) -> Vec<(String, String)> {
+    yaml.lines()
+        .filter(|l| !l.starts_with([' ', '\t', '#', '-']))
+        .filter_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            let k = k.trim();
+            let v = v.split(" #").next().unwrap_or(v).trim();
+            (keys.contains(&k) && !v.is_empty()).then(|| (k.to_string(), v.to_string()))
+        })
+        .collect()
+}
+
+/// `yaml` with each top-level key in `values` set (replaced or added) and
+/// the inherited keys the developer doesn't set removed, so DDEV's
+/// defaults apply as they do for them.
+pub fn merge_values(yaml: &str, values: &[(String, String)]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut done: Vec<&str> = Vec::new();
+    for line in yaml.lines() {
+        let key = (!line.starts_with([' ', '\t', '#', '-']))
+            .then(|| line.split_once(':').map(|(k, _)| k.trim()))
+            .flatten();
+        match key {
+            Some(k) if INHERITED_KEYS.contains(&k) => {
+                if let Some((k, v)) = values.iter().find(|(vk, _)| vk == k) {
+                    if !done.contains(&k.as_str()) {
+                        out.push(format!("{k}: {v}"));
+                        done.push(k);
+                    }
+                }
+            }
+            _ => out.push(line.to_string()),
+        }
+    }
+    for (k, v) in values {
+        if !done.contains(&k.as_str()) {
+            out.push(format!("{k}: {v}"));
+        }
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    text
+}
+
+/// Copy the address and router settings from the developer's own DDEV
+/// into the sandbox's global config. Their own config is only read.
+pub fn inherit_global_settings() {
+    let Some(home) = sandbox_home() else { return };
+    if crate::wsl::active() {
+        // The built-in engine's DDEV has no settings of the developer's own.
+        return;
+    }
+    let values = own_global_dirs()
+        .into_iter()
+        .find_map(|d| std::fs::read_to_string(d.join("global_config.yaml")).ok())
+        .map(|y| top_level_values(&y, INHERITED_KEYS))
+        .unwrap_or_default();
+    let path = home.join("ddev").join("global_config.yaml");
+    let current = std::fs::read_to_string(&path).unwrap_or_default();
+    let merged = merge_values(&current, &values);
+    if merged.trim() != current.trim() {
+        match std::fs::write(&path, merged) {
+            Ok(()) => log::info!(
+                "sandbox: copied {} address setting(s) from your own DDEV: {}",
+                values.len(),
+                values
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Err(e) => log::warn!("sandbox: couldn't update its global config: {e}"),
+        }
+    }
+}
+
+/// Names of the developer's own DDEV sites (outside the sandbox). DDEV
+/// keeps a site's database in a Docker volume named after the site, so a
+/// sandbox site must never take one of these names.
+pub fn own_project_names() -> Vec<String> {
+    let mut out = Vec::new();
+    for dir in own_global_dirs() {
+        if let Ok(yaml) = std::fs::read_to_string(dir.join("project_list.yaml")) {
+            out.extend(parse_project_list(&yaml));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Folders of the sites in the sandbox's own `project_list.yaml`.
 pub fn sandbox_approots() -> Vec<String> {
     let Some(dir) = sandbox_ddev_dir() else {
@@ -147,6 +264,29 @@ pub fn tail(path: &Path, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_takes_the_developers_address_settings() {
+        let own = "# DDEV global config\nproject_tld: local\nrouter_https_port: \"8443\"\nomit_containers: []\nweb_environment: []\n";
+        let values = top_level_values(own, INHERITED_KEYS);
+        assert_eq!(
+            values,
+            vec![
+                ("project_tld".to_string(), "local".to_string()),
+                ("router_https_port".to_string(), "\"8443\"".to_string())
+            ]
+        );
+        let sandbox =
+            "instrumentation_opt_in: false\nproject_tld: ddev.site\nrouter_http_port: \"8080\"\n";
+        let merged = merge_values(sandbox, &values);
+        assert_eq!(
+            merged,
+            "instrumentation_opt_in: false\nproject_tld: local\nrouter_https_port: \"8443\"\n"
+        );
+        // Run again: nothing changes.
+        assert_eq!(merge_values(&merged, &values), merged);
+        assert_eq!(merge_values("", &[]), "\n");
+    }
 
     #[test]
     fn versions() {

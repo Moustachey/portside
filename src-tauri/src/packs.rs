@@ -25,6 +25,13 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("wordpress", include_str!("../../packs/wordpress/pack.json")),
 ];
 
+/// Extra files that built-in Packs ship next to their manifest.
+const BUILT_IN_FILES: &[(&str, &str, &str)] = &[(
+    "wordpress",
+    "files/portside-login.php",
+    include_str!("../../packs/wordpress/files/portside-login.php"),
+)];
+
 /// A starter as the New site dialog shows it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -115,6 +122,76 @@ pub struct Manifest {
     /// button (e.g. `{"craftcms": "/admin"}`).
     #[serde(default)]
     pub admin_links: BTreeMap<String, String>,
+    /// One-click admin login per DDEV project type, for sites Portside
+    /// created with a saved login.
+    #[serde(default)]
+    pub admin_login: BTreeMap<String, AdminLoginDef>,
+}
+
+/// How a Pack logs the person in to a site's admin area with one click.
+///
+/// Portside makes a random single-use token, copies `files` into the site
+/// (target path inside the site folder, from a file in the Pack), runs
+/// `args` with `{user}` and `{tokenHash}` (SHA-256 of the token, in hex),
+/// then opens the site address plus `path` with `{token}` filled in.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdminLoginDef {
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    pub args: Vec<String>,
+    pub path: String,
+}
+
+/// A ready-to-use admin login helper: what to write, run and open.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdminLogin {
+    /// (path inside the site folder, contents)
+    pub files: Vec<(String, String)>,
+    pub args: Vec<String>,
+    pub path: String,
+}
+
+/// Project types that have a one-click admin login in switched-on Packs.
+pub fn admin_login_types(user_dir: Option<&Path>, enabled: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = list(user_dir, enabled)
+        .into_iter()
+        .filter(|p| p.enabled)
+        .filter_map(|p| p.manifest)
+        .flat_map(|m| m.admin_login.into_keys())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The one-click admin login for a project type, with the Pack's files
+/// read in. None when no switched-on Pack offers one, or its files are
+/// missing.
+pub fn admin_login(user_dir: Option<&Path>, enabled: &[String], kind: &str) -> Option<AdminLogin> {
+    for p in list(user_dir, enabled).into_iter().filter(|p| p.enabled) {
+        let Some(def) = p.manifest.and_then(|mut m| m.admin_login.remove(kind)) else {
+            continue;
+        };
+        let mut files = Vec::new();
+        for (target, from) in &def.files {
+            let contents = match p.source {
+                Source::BuiltIn => BUILT_IN_FILES
+                    .iter()
+                    .find(|(pack, file, _)| *pack == p.folder && file == from)
+                    .map(|(_, _, c)| c.to_string()),
+                Source::User => user_dir
+                    .and_then(|d| std::fs::read_to_string(d.join(&p.folder).join(from)).ok()),
+            };
+            files.push((target.clone(), contents?));
+        }
+        return Some(AdminLogin {
+            files,
+            args: def.args,
+            path: def.path,
+        });
+    }
+    None
 }
 
 /// A starter site described entirely in a Pack manifest. The core app runs
@@ -166,6 +243,61 @@ pub const STARTER_COMMANDS: &[&str] = &[
 ];
 
 const PLACEHOLDERS: &[&str] = &["{name}", "{user}", "{password}"];
+
+/// `ddev` commands an admin login may run: platform command-line tools only.
+pub const LOGIN_COMMANDS: &[&str] = &[
+    "wp", "drush", "artisan", "craft", "magento", "typo3", "console", "php", "exec",
+];
+
+/// True when every {placeholder} in `text` is one of `allowed`.
+fn placeholders_ok(text: &str, allowed: &[&str]) -> bool {
+    let mut rest = text;
+    while let Some(start) = rest.find('{') {
+        let tail = &rest[start..];
+        match tail.find('}') {
+            Some(end) if allowed.contains(&&tail[..=end]) => rest = &tail[end + 1..],
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn check_admin_login(kind: &str, def: &AdminLoginDef, m: &Manifest, problems: &mut Vec<String>) {
+    let who = format!("adminLogin \"{kind}\"");
+    let has = |perm: &str| m.permissions.iter().any(|p| p == perm);
+    match def.args.first() {
+        None => problems.push(format!("{who}: needs a command.")),
+        Some(cmd) if !LOGIN_COMMANDS.contains(&cmd.as_str()) => {
+            problems.push(format!("{who}: \"ddev {cmd}\" isn't allowed here."))
+        }
+        _ => {}
+    }
+    if !has("run-ddev") {
+        problems.push(format!("{who}: needs the \"run-ddev\" permission."));
+    }
+    if !def.files.is_empty() && !has("write-project-files") {
+        problems.push(format!(
+            "{who}: needs the \"write-project-files\" permission."
+        ));
+    }
+    for arg in &def.args {
+        if !placeholders_ok(arg, &["{user}", "{tokenHash}"]) {
+            problems.push(format!("{who}: \"{arg}\" uses an unknown {{placeholder}}."));
+        }
+    }
+    if !def.path.starts_with('/') || def.path.contains("://") || !def.path.contains("{token}") {
+        problems.push(format!(
+            "{who}: path must start with / and include {{token}}."
+        ));
+    } else if !placeholders_ok(&def.path, &["{token}"]) {
+        problems.push(format!("{who}: path uses an unknown {{placeholder}}."));
+    }
+    for (target, from) in &def.files {
+        if !safe_relative(target) || !safe_relative(from) {
+            problems.push(format!("{who}: file paths must stay inside their folders."));
+        }
+    }
+}
 
 fn check_starter(st: &StarterDef, problems: &mut Vec<String>) {
     let who = format!("starter \"{}\"", st.id);
@@ -326,6 +458,9 @@ pub fn check(text: &str, folder: &str) -> (Option<Manifest>, Vec<String>) {
             ));
         }
     }
+    for (kind, def) in &manifest.admin_login {
+        check_admin_login(kind, def, &manifest, &mut problems);
+    }
     (Some(manifest), problems)
 }
 
@@ -394,6 +529,29 @@ mod tests {
             assert!(p.problems.is_empty(), "{}: {:?}", p.folder, p.problems);
             assert!(!p.enabled);
         }
+    }
+
+    #[test]
+    fn admin_login_comes_from_switched_on_packs_with_its_files() {
+        assert!(admin_login(None, &[], "wordpress").is_none());
+        let on = vec!["wordpress".to_string()];
+        let login = admin_login(None, &on, "wordpress").expect("built-in admin login");
+        assert_eq!(login.files.len(), 1);
+        assert!(login.files[0].1.contains("IS_DDEV_PROJECT"));
+        assert!(login.path.contains("{token}"));
+        assert_eq!(admin_login_types(None, &on), vec!["wordpress".to_string()]);
+    }
+
+    #[test]
+    fn admin_login_is_checked() {
+        let bad = r#"{"schemaVersion":1,"id":"demo","name":"Demo","version":"1.0.0",
+            "adminLogin":{"php":{"files":{"../x.php":"a.php"},"args":["delete"],"path":"https://x/{nope}"}}}"#;
+        let (_, problems) = check(bad, "demo");
+        assert!(problems.iter().any(|p| p.contains("isn't allowed")));
+        assert!(problems.iter().any(|p| p.contains("run-ddev")));
+        assert!(problems.iter().any(|p| p.contains("write-project-files")));
+        assert!(problems.iter().any(|p| p.contains("path must start")));
+        assert!(problems.iter().any(|p| p.contains("inside their folders")));
     }
 
     #[test]

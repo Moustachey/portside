@@ -7,6 +7,8 @@
   import CopyCommand from "./CopyCommand.svelte";
   import LogsDialog from "./LogsDialog.svelte";
   import RemoveSiteDialog from "./RemoveSiteDialog.svelte";
+  import RenameSiteDialog from "./RenameSiteDialog.svelte";
+  import MailDialog from "./MailDialog.svelte";
   import { tick } from "svelte";
   import { projectTypeLabel } from "../lib/labels";
 
@@ -14,11 +16,13 @@
     project,
     onError,
     adminLinks = {},
+    loginTypes = [],
     onRefresh,
   }: {
     project: Project;
     onError: (msg: string) => void;
     adminLinks?: Record<string, string>;
+    loginTypes?: string[];
     onRefresh?: () => void;
   } = $props();
 
@@ -65,6 +69,8 @@
   let menuOpen = $state(false);
   let showLogs = $state(false);
   let showRemove = $state(false);
+  let showRename = $state(false);
+  let showMail = $state(false);
   let menu = $state<HTMLDivElement>();
   let moreButton = $state<HTMLButtonElement>();
 
@@ -120,6 +126,26 @@
     const path = adminLinks[(project.type ?? "").toLowerCase()];
     return path && url ? `${url.replace(/\/$/, "")}${path}` : null;
   });
+
+  // One-click login: only for sites Portside created with a saved login,
+  // where a switched-on Pack knows how.
+  const oneClick = $derived(!!login && loginTypes.includes((project.type ?? "").toLowerCase()));
+  let loggingIn = $state(false);
+
+  async function openAdmin() {
+    if (!oneClick) {
+      if (adminUrl) open(adminUrl);
+      return;
+    }
+    loggingIn = true;
+    try {
+      await open(await api.adminLogin(project.name));
+    } catch (e) {
+      onError(errorMessage(e));
+    } finally {
+      loggingIn = false;
+    }
+  }
 </script>
 
 <article class="card site" aria-label="Site {project.name}">
@@ -146,8 +172,15 @@
       <button class="btn btn-primary" onclick={() => run("start", "Starting")} disabled={busy}>Start</button>
     {/if}
     <button class="btn" onclick={() => url && open(url)} disabled={!running || !url}>Open site</button>
-    {#if adminUrl}
-      <button class="btn" onclick={() => open(adminUrl)} disabled={!running}>Admin</button>
+    {#if adminUrl || oneClick}
+      <button
+        class="btn"
+        onclick={openAdmin}
+        disabled={!running || loggingIn}
+        title={oneClick ? "Open the admin area, already logged in" : "Open the admin area"}
+      >
+        {loggingIn ? "Logging in…" : "Admin"}
+      </button>
     {/if}
     {#if login}
       <button class="btn" onclick={copyPassword} title="Copy the admin password">
@@ -155,7 +188,9 @@
       </button>
     {/if}
     {#if mailUrl}
-      <button class="btn" onclick={() => open(mailUrl)} disabled={!running}>Mail</button>
+      <button class="btn" onclick={() => (showMail = true)} disabled={!running} title="Emails this site has sent">
+        Mail
+      </button>
     {/if}
     <button class="btn" onclick={openFolder}>Folder</button>
     <div class="more">
@@ -173,6 +208,9 @@
           <button role="menuitem" onclick={() => choose(() => (showLogs = true))} disabled={!running}>
             Logs…
           </button>
+          <button role="menuitem" onclick={() => choose(() => (showRename = true))} disabled={busy}>
+            Rename…
+          </button>
           <button role="menuitem" class="danger" onclick={() => choose(() => (showRemove = true))} disabled={busy}>
             Remove site…
           </button>
@@ -183,6 +221,12 @@
 
   {#if showLogs}
     <LogsDialog name={project.name} onClose={() => (showLogs = false)} />
+  {/if}
+  {#if showMail}
+    <MailDialog {project} onClose={() => (showMail = false)} />
+  {/if}
+  {#if showRename}
+    <RenameSiteDialog {project} {onError} onClose={() => (showRename = false)} />
   {/if}
   {#if showRemove}
     <RemoveSiteDialog {project} {onError} onClose={() => (showRemove = false)} onRemoved={() => {

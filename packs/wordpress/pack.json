@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "wordpress",
   "name": "WordPress Pack",
-  "version": "0.1.0",
-  "description": "Adds a one-click WordPress starter (downloaded and installed, with an admin login Portside remembers) and an Admin button for WordPress sites.",
+  "version": "0.2.0",
+  "description": "Adds a one-click WordPress starter (downloaded and installed, with an admin login Portside remembers) and an Admin button that logs you in with one click.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/wordpress",
   "stacks": ["wordpress"],
@@ -33,5 +33,12 @@
       ]
     }
   ],
-  "adminLinks": { "wordpress": "/wp-admin/" }
+  "adminLinks": { "wordpress": "/wp-admin/" },
+  "adminLogin": {
+    "wordpress": {
+      "files": { "wp-content/mu-plugins/portside-login.php": "files/portside-login.php" },
+      "args": ["wp", "transient", "set", "portside_login_{tokenHash}", "{user}", "120"],
+      "path": "/?portside-login={token}"
+    }
+  }
 }

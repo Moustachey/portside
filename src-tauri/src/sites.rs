@@ -340,6 +340,16 @@ impl Logins {
         Ok(())
     }
 
+    /// Save a site's login under a new name too (for a rename).
+    pub fn copy(&self, old: &str, new: &str) -> AppResult<()> {
+        if self.get(new).is_none() {
+            if let Some(login) = self.get(old) {
+                self.save(new, &login)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Move passwords saved in the file by older versions into the keychain.
     pub fn migrate(&self) {
         let all = self.read();
@@ -658,6 +668,111 @@ fn remove_entry(yaml: &str, name: &str) -> String {
     out
 }
 
+/// The `config.*.yaml` override that sets the site's name, if one does.
+/// Renaming such a site would be undone by that file, so Portside asks the
+/// person to edit it instead.
+pub fn name_override(dir: &Path) -> Option<String> {
+    let ddev = dir.join(".ddev");
+    let mut files: Vec<String> = std::fs::read_dir(&ddev)
+        .ok()?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("config.") && n.ends_with(".yaml") && n != "config.yaml")
+        .collect();
+    files.sort();
+    files.into_iter().rev().find(|f| {
+        std::fs::read_to_string(ddev.join(f))
+            .ok()
+            .and_then(|y| config_name(&y))
+            .is_some()
+    })
+}
+
+/// False when the site's config leaves out the database container.
+pub fn uses_database(yaml: &str) -> bool {
+    let mut in_list = false;
+    for line in yaml.lines() {
+        if let Some(rest) = line.strip_prefix("omit_containers:") {
+            let rest = rest.split(" #").next().unwrap_or(rest);
+            if rest
+                .trim()
+                .trim_matches(['[', ']'])
+                .split(',')
+                .any(|v| v.trim().trim_matches(['"', '\'']) == "db")
+            {
+                return false;
+            }
+            in_list = rest.trim().is_empty();
+        } else if in_list {
+            let t = line.trim();
+            if let Some(item) = t.strip_prefix('-') {
+                if item.trim().trim_matches(['"', '\'']) == "db" {
+                    return false;
+                }
+            } else if !t.is_empty() && !t.starts_with('#') {
+                in_list = false;
+            }
+        }
+    }
+    true
+}
+
+/// True when a DDEV snapshot called `snapshot` is in the site's folder.
+pub fn snapshot_exists(dir: &Path, snapshot: &str) -> bool {
+    let prefix = format!("{snapshot}-");
+    std::fs::read_dir(dir.join(".ddev").join("db_snapshots"))
+        .map(|rd| {
+            rd.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .any(|n| n == snapshot || n.starts_with(&prefix))
+        })
+        .unwrap_or(false)
+}
+
+/// Where a rename has got to, so Try again carries on from there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RenameState {
+    /// DDEV still knows the site by its old name.
+    pub old_listed: bool,
+    /// The site has a database to carry over.
+    pub database: bool,
+    /// The safety snapshot has already been taken.
+    pub snapshot_taken: bool,
+}
+
+/// Steps to rename a site. DDEV keeps a site's database under its name, so
+/// the database is saved in a snapshot, the old site is removed from DDEV
+/// (files stay), the new name is set, and the snapshot is restored.
+pub fn plan_rename(old: &str, new: &str, dir: &Path, snapshot: &str, st: RenameState) -> Vec<Step> {
+    let mut steps = Vec::new();
+    if st.old_listed {
+        if st.database && !st.snapshot_taken {
+            steps.push(Step::new(&["start", "-y", old]).in_dir(dir));
+            steps.push(Step::new(&["snapshot", &format!("--name={snapshot}"), old]).in_dir(dir));
+        }
+        steps.push(Step::new(&["delete", "--omit-snapshot", "--yes", old]).in_dir(dir));
+    }
+    steps.push(Step::new(&["config", &format!("--project-name={new}")]).in_dir(dir));
+    steps.push(Step::new(&["start", "-y"]).in_dir(dir));
+    if st.database {
+        steps.push(Step::new(&["snapshot", "restore", snapshot]).in_dir(dir));
+    }
+    steps
+}
+
+/// A snapshot name for a rename: the old name and the time.
+pub fn rename_snapshot_name(old: &str) -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    format!("{old}-before-rename-{secs}")
+}
+
+/// Snapshot names Portside makes, the only ones a rename will restore.
+pub fn valid_rename_snapshot(name: &str, old: &str) -> bool {
+    name.strip_prefix(&format!("{old}-before-rename-"))
+        .is_some_and(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()))
+}
+
 /// Sites Portside created itself (so it may delete them), kept in its own
 /// data folder. Sites added from disk are never in here.
 pub struct CreatedSites {
@@ -680,6 +795,15 @@ impl CreatedSites {
 
     pub fn contains(&self, name: &str) -> bool {
         self.all().iter().any(|s| s.name == name)
+    }
+
+    /// Keep track of a site under its new name too. The old name stays, so
+    /// Try again still works if the rename stops partway.
+    pub fn rename(&self, old: &str, new: &str) -> AppResult<()> {
+        if let Some(site) = self.all().into_iter().find(|s| s.name == old) {
+            self.add(new, Path::new(&site.approot))?;
+        }
+        Ok(())
     }
 
     pub fn add(&self, name: &str, approot: &Path) -> AppResult<()> {
@@ -708,6 +832,75 @@ pub fn too_broad(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_can_be_left_out() {
+        assert!(uses_database("name: a\ntype: php\n"));
+        assert!(!uses_database("omit_containers: [db, ddev-ssh-agent]\n"));
+        assert!(!uses_database(
+            "omit_containers:\n  - ddev-ssh-agent\n  - db\nname: a\n"
+        ));
+        assert!(uses_database("omit_containers: [ddev-ssh-agent]\n"));
+        assert!(uses_database(
+            "omit_containers:\n  - ddev-ssh-agent\ndb: x\n"
+        ));
+    }
+
+    #[test]
+    fn rename_plans_carry_the_database_over() {
+        let dir = Path::new("/sites/blog");
+        let full = RenameState {
+            old_listed: true,
+            database: true,
+            snapshot_taken: false,
+        };
+        let args: Vec<String> = plan_rename("blog", "news", dir, "snap", full)
+            .iter()
+            .map(|s| s.args.join(" "))
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "start -y blog",
+                "snapshot --name=snap blog",
+                "delete --omit-snapshot --yes blog",
+                "config --project-name=news",
+                "start -y",
+                "snapshot restore snap",
+            ]
+        );
+        // Try again after the old site was removed: carry on from there.
+        let later = RenameState {
+            old_listed: false,
+            ..full
+        };
+        assert_eq!(plan_rename("blog", "news", dir, "snap", later).len(), 3);
+        // No database: nothing to save or restore.
+        let no_db = RenameState {
+            database: false,
+            ..full
+        };
+        assert_eq!(plan_rename("blog", "news", dir, "snap", no_db).len(), 3);
+        assert!(valid_rename_snapshot(&rename_snapshot_name("blog"), "blog"));
+        assert!(!valid_rename_snapshot("blog-before-rename-1;x", "blog"));
+    }
+
+    #[test]
+    fn name_overrides_are_found() {
+        let root = std::env::temp_dir().join(format!("ps-ovr-{}", std::process::id()));
+        let ddev = root.join(".ddev");
+        std::fs::create_dir_all(&ddev).unwrap();
+        std::fs::write(ddev.join("config.yaml"), "name: a\n").unwrap();
+        std::fs::write(ddev.join("config.local.yaml"), "php_version: \"8.3\"\n").unwrap();
+        assert_eq!(name_override(&root), None);
+        std::fs::write(ddev.join("config.zz.yaml"), "name: b\n").unwrap();
+        assert_eq!(name_override(&root).as_deref(), Some("config.zz.yaml"));
+        std::fs::create_dir_all(ddev.join("db_snapshots")).unwrap();
+        std::fs::write(ddev.join("db_snapshots").join("snap-mariadb_10.11.gz"), "").unwrap();
+        assert!(snapshot_exists(&root, "snap"));
+        assert!(!snapshot_exists(&root, "other"));
+        std::fs::remove_dir_all(&root).ok();
+    }
     use crate::packs::{self, StepDef};
 
     fn tmp(name: &str) -> PathBuf {

@@ -412,7 +412,7 @@ pub async fn create_site(
     sites::validate_new_name(&name)?;
     let tpl = resolve_template(&app, &settings, &template)?;
     let bin = ddev_binary(&state)?;
-    if ddev::list(&bin).await?.iter().any(|p| p.name == name) {
+    if ddev::list(&bin).await?.iter().any(|p| p.name == name) || owned_elsewhere(&name) {
         return Err(AppError::InvalidSettings(format!(
             "You already have a site called \"{name}\". Pick another name."
         )));
@@ -687,14 +687,11 @@ pub async fn remove_site(
 ) -> AppResult<JobStarted> {
     // In the sandbox, only sites Portside created may be deleted: an added
     // site is someone's real site, shared with their own DDEV.
-    if crate::devmode::sandbox_home().is_some()
-        && !sites::CreatedSites::new(&app.path().app_data_dir()?).contains(&name)
-    {
-        return Err(AppError::InvalidSettings(
-            "In the dev sandbox, sites you added can only be taken off the list, not deleted."
-                .into(),
-        ));
-    }
+    sandbox_allows(
+        &app,
+        &name,
+        "deleted (sites you added can only be taken off the list)",
+    )?;
     let bin = ddev_binary(&state)?;
     ddev::spawn_job(&app, bin, logs::remove_args(&name, keep_backup)?)
 }
@@ -776,6 +773,279 @@ pub struct Diagnostics {
 pub fn frontend_log(message: String) {
     let short: String = message.chars().take(2000).collect();
     log::warn!("window: {short}");
+}
+
+/// In the dev sandbox, a name already used by one of the developer's own
+/// sites (outside the sandbox) would share its database. Never allow it.
+fn owned_elsewhere(name: &str) -> bool {
+    crate::devmode::sandbox_home().is_some()
+        && crate::devmode::own_project_names()
+            .iter()
+            .any(|n| n == name)
+}
+
+async fn find_project(bin: &std::path::Path, name: &str) -> AppResult<Project> {
+    ddev::validate_project_name(name)?;
+    ddev::list(bin)
+        .await?
+        .into_iter()
+        .find(|p| p.name == name)
+        .ok_or_else(|| {
+            AppError::Fix(format!(
+                "Portside can't find the site \"{name}\" any more. Refresh the list and try again."
+            ))
+        })
+}
+
+/// In the sandbox, only sites Portside created may be changed in ways that
+/// touch their database: an added site is someone's real site.
+fn sandbox_allows(app: &AppHandle, name: &str, what: &str) -> AppResult<()> {
+    if crate::devmode::sandbox_home().is_some()
+        && !sites::CreatedSites::new(&app.path().app_data_dir()?).contains(name)
+    {
+        return Err(AppError::InvalidSettings(format!(
+            "In the dev sandbox, only sites Portside created can be {what}."
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameStarted {
+    #[serde(flatten)]
+    job: JobStarted,
+    /// Pass back to Try again, so it restores the same snapshot.
+    snapshot: String,
+}
+
+/// Rename a site. Its files stay where they are; its database is carried
+/// over in a snapshot (kept in the site's .ddev/db_snapshots folder).
+/// `snapshot` and `folder` come from an earlier attempt (Try again).
+#[tauri::command]
+pub async fn rename_site(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    new_name: String,
+    folder: String,
+    snapshot: Option<String>,
+) -> AppResult<RenameStarted> {
+    ddev::validate_project_name(&name)?;
+    sites::validate_new_name(&new_name)?;
+    if new_name == name {
+        return Err(AppError::InvalidSettings(
+            "That's already this site's name.".into(),
+        ));
+    }
+    sandbox_allows(&app, &name, "renamed")?;
+    let bin = ddev_binary(&state)?;
+    let list = ddev::list(&bin).await?;
+    let old = list.iter().find(|p| p.name == name);
+    let dir = old
+        .map(|p| PathBuf::from(&p.approot))
+        .unwrap_or_else(|| PathBuf::from(&folder));
+    let config = std::fs::read_to_string(dir.join(".ddev").join("config.yaml")).map_err(|_| {
+        AppError::Fix(format!(
+            "Portside can't find the settings for \"{name}\" in its folder. Refresh the list and try again."
+        ))
+    })?;
+    if let Some(p) = list.iter().find(|p| p.name == new_name) {
+        if !crate::devmode::same_dir(&p.approot, &dir) {
+            return Err(AppError::InvalidSettings(format!(
+                "You already have a site called \"{new_name}\". Pick another name."
+            )));
+        }
+    }
+    if owned_elsewhere(&new_name) {
+        return Err(AppError::InvalidSettings(format!(
+            "You already have a site called \"{new_name}\". Pick another name."
+        )));
+    }
+    if let Some(file) = sites::name_override(&dir) {
+        return Err(AppError::Fix(format!(
+            "This site's name is set in .ddev/{file}, which would undo a rename. Change the name there instead, then restart the site."
+        )));
+    }
+    let snapshot = match snapshot {
+        Some(s) if sites::valid_rename_snapshot(&s, &name) => s,
+        Some(_) => {
+            return Err(AppError::InvalidSettings(
+                "That rename can't be resumed.".into(),
+            ))
+        }
+        None => sites::rename_snapshot_name(&name),
+    };
+    let st = sites::RenameState {
+        old_listed: old.is_some(),
+        database: sites::uses_database(&config),
+        snapshot_taken: sites::snapshot_exists(&dir, &snapshot),
+    };
+    if !st.old_listed && st.database && !st.snapshot_taken {
+        return Err(AppError::Fix(format!(
+            "Portside can't find the database backup for \"{name}\", so it won't finish the rename. Add the folder again to bring the site back."
+        )));
+    }
+    let data = app.path().app_data_dir()?;
+    Logins::new(&data).copy(&name, &new_name)?;
+    sites::CreatedSites::new(&data).rename(&name, &new_name)?;
+    let steps = sites::plan_rename(&name, &new_name, &dir, &snapshot, st);
+    log::info!("renaming {name} to {new_name} (snapshot {snapshot})");
+    let preview = sites::preview(&steps, None);
+    let job = ddev::spawn_steps(&app, bin, steps, preview)?;
+    Ok(RenameStarted { job, snapshot })
+}
+
+/// Project types whose Admin button logs in with one click.
+#[tauri::command]
+pub fn admin_login_types(app: AppHandle, state: State<SettingsState>) -> AppResult<Vec<String>> {
+    let dir = packs_dir(&app)?;
+    Ok(packs::admin_login_types(
+        Some(&dir),
+        &current_settings(&state).enabled_packs,
+    ))
+}
+
+/// A random token as hex, and its SHA-256 (hex).
+fn login_token() -> AppResult<(String, String)> {
+    use sha2::{Digest, Sha256};
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| AppError::Fix("Portside couldn't make a secure login link.".into()))?;
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let token = hex(&bytes);
+    let hash = hex(&Sha256::digest(token.as_bytes()));
+    Ok((token, hash))
+}
+
+/// Log in to a site's admin area with one click: returns a single-use
+/// address for the UI to open in the default browser. Only for sites
+/// Portside created with a saved login.
+#[tauri::command]
+pub async fn admin_login(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<String> {
+    let data = app.path().app_data_dir()?;
+    let manual = "Use the Password button and log in yourself.";
+    let login = Logins::new(&data).get(&name).ok_or_else(|| {
+        AppError::Fix(format!(
+            "Portside has no saved login for this site. {manual}"
+        ))
+    })?;
+    if !sites::CreatedSites::new(&data).contains(&name) {
+        return Err(AppError::Fix(format!(
+            "One-click login only works for sites Portside created. {manual}"
+        )));
+    }
+    let bin = ddev_binary(&state)?;
+    let project = find_project(&bin, &name).await?;
+    let kind = project.project_type.to_lowercase();
+    let helper = packs::admin_login(
+        Some(&packs_dir(&app)?),
+        &current_settings(&state).enabled_packs,
+        &kind,
+    )
+    .ok_or_else(|| {
+        AppError::Fix(format!(
+            "One-click login isn't available for this site. {manual}"
+        ))
+    })?;
+    let dir = PathBuf::from(&project.approot);
+    for (target, contents) in &helper.files {
+        if !packs::safe_relative(target) {
+            continue;
+        }
+        let path = dir.join(target);
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(contents.as_str()) {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, contents)?;
+            log::info!("added the admin login helper to {name}: {target}");
+        }
+    }
+    let (token, hash) = login_token()?;
+    let args: Vec<String> = helper
+        .args
+        .iter()
+        .map(|a| {
+            a.replace("{user}", &login.user)
+                .replace("{tokenHash}", &hash)
+        })
+        .collect();
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(90),
+        crate::process::ddev_command(&bin, Some(&dir))
+            .args(&args)
+            .output(),
+    )
+    .await;
+    let ok = matches!(&out, Ok(Ok(o)) if o.status.success());
+    if !ok {
+        if let Ok(Ok(o)) = &out {
+            log::warn!(
+                "admin login for {name} failed: {}",
+                crate::process::decode(&o.stderr).trim()
+            );
+        } else {
+            log::warn!("admin login for {name} failed to run");
+        }
+        return Err(AppError::Fix(format!(
+            "Portside couldn't log you in automatically. Make sure the site is running. {manual}"
+        )));
+    }
+    let base = [&project.primary_url, &project.httpsurl, &project.httpurl]
+        .into_iter()
+        .find(|u| !u.is_empty())
+        .cloned()
+        .unwrap_or_default();
+    log::info!("admin login link made for {name}");
+    Ok(format!(
+        "{}{}",
+        base.trim_end_matches('/'),
+        helper.path.replace("{token}", &token)
+    ))
+}
+
+async fn mail_base(state: &State<'_, SettingsState>, name: &str) -> AppResult<String> {
+    let bin = ddev_binary(state)?;
+    let p = find_project(&bin, name).await?;
+    let base = crate::mail::base_url(&p.mailpit_url, &p.mailpit_https_url).ok_or_else(|| {
+        AppError::Fix("This site has no mail inbox. Start the site, then try again.".into())
+    })?;
+    if !crate::mail::is_local(crate::mail::host_of(&base)).await {
+        log::warn!("mail inbox address isn't on this computer: {base}");
+        return Err(AppError::Fix(
+            "Portside can't reach this site's mail inbox, because its address doesn't point at this computer. Check the site's hostnames, then try again.".into(),
+        ));
+    }
+    Ok(base)
+}
+
+/// Emails a site has sent (DDEV catches them all; none leave the computer).
+#[tauri::command]
+pub async fn mail_list(
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<crate::mail::Inbox> {
+    crate::mail::list(&mail_base(&state, &name).await?).await
+}
+
+#[tauri::command]
+pub async fn mail_message(
+    state: State<'_, SettingsState>,
+    name: String,
+    id: String,
+) -> AppResult<crate::mail::MailMessage> {
+    crate::mail::message(&mail_base(&state, &name).await?, &id).await
+}
+
+/// Delete every email in a site's inbox.
+#[tauri::command]
+pub async fn mail_clear(state: State<'_, SettingsState>, name: String) -> AppResult<()> {
+    crate::mail::clear(&mail_base(&state, &name).await?).await
 }
 
 /// Settings: stop using the built-in engine (Windows), optionally removing

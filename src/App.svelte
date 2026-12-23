@@ -25,12 +25,14 @@
   let updateProgress = $state<number | null>(null);
   let checks = $state<Check[]>([]);
   let adminLinks = $state<Record<string, string>>({});
+  let loginTypes = $state<string[]>([]);
   let startCreating = $state(false);
 
   /** Packs add starters and admin links, so reload both when they change. */
   async function packsChanged() {
     onSettingsChange(await api.getSettings());
     adminLinks = await api.adminLinks().catch(() => ({}));
+    loginTypes = await api.adminLoginTypes().catch(() => []);
   }
   let checksAt = 0;
   const problemCount = $derived(checks.filter((c) => c.level === "problem").length);
@@ -146,6 +148,7 @@
       unlisten.push(await listen<string>("tray://action", (e) => globalAction(e.payload as Action)));
       await refresh();
       adminLinks = await api.adminLinks().catch(() => ({}));
+      loginTypes = await api.adminLoginTypes().catch(() => []);
       runChecks(true);
       // Development builds aren't released, so there's nothing to update to.
       if (s.checkUpdatesOnLaunch && appInfo.build === "release") checkUpdates();
@@ -229,6 +232,7 @@
         onGlobalAction={globalAction}
         onError={showError}
         {adminLinks}
+        {loginTypes}
         onPacksChanged={packsChanged}
         bind:creating={startCreating}
         sandbox={info?.sandbox ?? false}

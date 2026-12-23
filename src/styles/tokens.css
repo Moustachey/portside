@@ -49,6 +49,8 @@
   --ps-error: #c2362f;
   --ps-warning-bg: #fff4dc;
   --ps-error-bg: #fde7e6;
+  /* Emails in the mail inbox are designed for a white page, in either theme. */
+  --ps-email-bg: #ffffff;
 
   /* Environment colours (used by later stages) */
   --ps-env-local: #1f8a4c;
