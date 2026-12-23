@@ -68,7 +68,7 @@
       const running = p.status.toLowerCase().startsWith("running");
       const url = p.primary_url || p.httpsurl || p.httpurl;
       if (running) {
-        if (url) list.push({ id: `open-${p.name}`, label: "Open site", hint: p.name, keywords: "browser", run: () => attempt(() => api.openSiteUrl(url)) });
+        if (url) list.push({ id: `open-${p.name}`, label: "Open site", hint: p.name, keywords: "browser", run: () => attempt(() => api.openSiteUrl(url, p.name)) });
         list.push({ id: `stop-${p.name}`, label: "Stop", hint: p.name, run: () => siteAction(p, "stop", "Stopping") });
         list.push({ id: `restart-${p.name}`, label: "Restart", hint: p.name, run: () => siteAction(p, "restart", "Restarting") });
       } else {

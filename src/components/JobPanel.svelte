@@ -15,6 +15,7 @@
     "enable-docker-service": "Start Docker automatically",
     "install-docker-engine": "Install Docker Engine",
     "install-built-in-engine": "Set up the built-in engine",
+    "use-running-context": "Use the running Docker engine",
     retry: "Try again",
     "open-health": "Open Health",
   };

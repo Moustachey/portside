@@ -266,16 +266,24 @@ fn opener_error(e: impl std::fmt::Display) -> AppError {
     )
 }
 
-/// Open a site address in the browser chosen in Settings, or the system's
-/// default browser.
+/// Open a site address in the browser chosen for that site, else the one
+/// chosen in Settings, else the system's default browser.
 #[tauri::command]
-pub fn open_site_url(app: AppHandle, state: State<SettingsState>, url: String) -> AppResult<()> {
+pub fn open_site_url(
+    app: AppHandle,
+    state: State<SettingsState>,
+    url: String,
+    site: Option<String>,
+) -> AppResult<()> {
     if !crate::apps::is_web_url(&url) {
         return Err(AppError::InvalidSettings(
             "That isn't a web address.".into(),
         ));
     }
-    let choice = current_settings(&state).browser;
+    let settings = current_settings(&state);
+    let choice = site
+        .and_then(|s| settings.site_browsers.get(&s).cloned())
+        .or(settings.browser);
     let with = crate::apps::program_for(crate::apps::BROWSERS, choice.as_deref());
     app.opener().open_url(url, with).map_err(opener_error)
 }
@@ -303,6 +311,65 @@ pub async fn open_in_editor(
     app.opener()
         .open_path(project.approot, Some(with))
         .map_err(opener_error)
+}
+
+/// Where a site's files, database, settings, snapshots and mail live.
+#[tauri::command]
+pub async fn site_details(
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<crate::details::SiteDetails> {
+    ddev::validate_project_name(&name)?;
+    let bin = ddev_binary(&state)?;
+    let out = crate::process::capture_ddev(&bin, &["describe", "-j", &name]).await?;
+    let mut d = crate::details::parse_describe(&out.stdout).ok_or_else(|| {
+        log::warn!("ddev describe {name} not understood: {}", out.stderr.trim());
+        AppError::Fix(format!(
+            "Portside couldn't read the details for \"{name}\". Refresh the list and try again."
+        ))
+    })?;
+    if crate::wsl::is_wsl_ddev(&bin) {
+        d.folder = crate::wsl::to_windows(&d.folder).display().to_string();
+    } else if let Some(docker) = crate::paths::find_executable("docker") {
+        let filter = format!("name={name}-");
+        if let Ok(v) =
+            crate::process::capture(&docker, &["volume", "ls", "-q", "--filter", &filter]).await
+        {
+            d.database_volume = crate::details::pick_volume(&v.stdout, &name).unwrap_or_default();
+        }
+    }
+    let folder = PathBuf::from(&d.folder);
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::details::add_local(&mut d, &folder);
+        d
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
+}
+
+/// Choose the browser for one site (None: use the one from Settings).
+#[tauri::command]
+pub fn set_site_browser(
+    app: AppHandle,
+    state: State<SettingsState>,
+    name: String,
+    browser: Option<String>,
+) -> AppResult<Settings> {
+    ddev::validate_project_name(&name)?;
+    let mut next = current_settings(&state);
+    match browser {
+        Some(id) => {
+            next.site_browsers.insert(name, id);
+        }
+        None => {
+            next.site_browsers.remove(&name);
+        }
+    }
+    settings::save(&app, &next)?;
+    if let Ok(mut guard) = state.0.lock() {
+        *guard = next.clone();
+    }
+    Ok(next)
 }
 
 fn packs_dir(app: &AppHandle) -> AppResult<PathBuf> {
@@ -953,6 +1020,14 @@ pub async fn rename_site(
     }
     let data = app.path().app_data_dir()?;
     Logins::new(&data).copy(&name, &new_name)?;
+    let mut next = current_settings(&state);
+    if let Some(b) = next.site_browsers.get(&name).cloned() {
+        next.site_browsers.insert(new_name.clone(), b);
+        settings::save(&app, &next)?;
+        if let Ok(mut guard) = state.0.lock() {
+            *guard = next;
+        }
+    }
     sites::CreatedSites::new(&data).rename(&name, &new_name)?;
     let steps = sites::plan_rename(&name, &new_name, &dir, &snapshot, st);
     log::info!("renaming {name} to {new_name} (snapshot {snapshot})");

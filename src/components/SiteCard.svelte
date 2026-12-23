@@ -8,6 +8,7 @@
   import RemoveSiteDialog from "./RemoveSiteDialog.svelte";
   import RenameSiteDialog from "./RenameSiteDialog.svelte";
   import MailDialog from "./MailDialog.svelte";
+  import DetailsDialog from "./DetailsDialog.svelte";
   import { tick } from "svelte";
   import { projectTypeLabel } from "../lib/labels";
 
@@ -44,7 +45,7 @@
   // Opens in the browser chosen in Settings, or the system's default.
   async function open(target: string) {
     try {
-      await api.openSiteUrl(target);
+      await api.openSiteUrl(target, project.name);
     } catch (e) {
       onError(errorMessage(e));
     }
@@ -78,6 +79,7 @@
   let showRemove = $state(false);
   let showRename = $state(false);
   let showMail = $state(false);
+  let showDetails = $state(false);
   let menu = $state<HTMLDivElement>();
   let moreButton = $state<HTMLButtonElement>();
 
@@ -216,6 +218,7 @@
             Logs…
           </button>
           <button role="menuitem" onclick={() => choose(openEditor)}>Open in editor</button>
+          <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
           <button role="menuitem" onclick={() => choose(() => (showRename = true))} disabled={busy}>
             Rename…
           </button>
@@ -229,6 +232,9 @@
 
   {#if showLogs}
     <LogsDialog name={project.name} onClose={() => (showLogs = false)} />
+  {/if}
+  {#if showDetails}
+    <DetailsDialog {project} {onError} onClose={() => (showDetails = false)} />
   {/if}
   {#if showMail}
     <MailDialog {project} onClose={() => (showMail = false)} />

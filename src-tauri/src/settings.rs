@@ -66,6 +66,8 @@ pub struct Settings {
     /// Code editor for "Open in editor" (an id from apps.rs). Empty means
     /// the first one found.
     pub editor: Option<String>,
+    /// Browser per site (site name to browser id), overriding `browser`.
+    pub site_browsers: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -86,6 +88,7 @@ impl Default for Settings {
             watched_folders: Vec::new(),
             browser: None,
             editor: None,
+            site_browsers: Default::default(),
         }
     }
 }
@@ -98,7 +101,12 @@ impl Settings {
                 "Portside needs to be visible somewhere: keep either the menu bar/tray icon or the Dock/taskbar icon switched on.".into(),
             ));
         }
-        if !crate::apps::valid_choice(crate::apps::BROWSERS, &self.browser)
+        let site_browsers_ok = self.site_browsers.iter().all(|(site, id)| {
+            crate::ddev::validate_project_name(site).is_ok()
+                && crate::apps::valid_choice(crate::apps::BROWSERS, &Some(id.clone()))
+        });
+        if !site_browsers_ok
+            || !crate::apps::valid_choice(crate::apps::BROWSERS, &self.browser)
             || !crate::apps::valid_choice(crate::apps::EDITORS, &self.editor)
         {
             return Err(AppError::InvalidSettings(

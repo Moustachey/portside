@@ -27,7 +27,9 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Rename sites (the database comes along, with a snapshot kept)
 - [x] Remember admin logins in the system keychain (macOS, Windows)
 - [x] One-click admin login for sites Portside created (from Packs)
-- [x] Open sites in the browser you choose (or your default), and open a site in your code editor
+- [x] Open sites in the browser you choose (or your default, or one per site), and open a site in your code editor
+- [x] "Where's my stuff?" for each site: files, database, snapshots, settings and mail, in plain words
+- [x] Health spots a stopped Docker engine when another one is running, and names other apps' containers holding web ports
 - [x] Command palette (Cmd+K on macOS, Ctrl+K elsewhere) and keyboard shortcuts
 - [ ] Signed installers for macOS, Windows and Linux
 

@@ -24,6 +24,24 @@ export interface Settings {
   browser: string | null;
   /** Code editor; null means the first one found. */
   editor: string | null;
+  /** Browser per site (site name to browser id). */
+  siteBrowsers: Record<string, string>;
+}
+
+export interface SiteDetails {
+  name: string;
+  folder: string;
+  docroot: string;
+  configFile: string;
+  phpVersion: string;
+  webserver: string;
+  database: string;
+  databaseVolume: string;
+  snapshotsFolder: string;
+  snapshots: string[];
+  snapshotsBytes: number;
+  urls: string[];
+  mailUrl: string;
 }
 
 export interface InstalledApp {
@@ -158,6 +176,7 @@ export type FixId =
   | "enable-docker-service"
   | "install-docker-engine"
   | "install-built-in-engine"
+  | "use-running-context"
   | "retry"
   | "open-health";
 export type Level = "ok" | "warning" | "problem" | "skipped";
@@ -240,7 +259,9 @@ export const api = {
   renameSite: (name: string, newName: string, folder: string, snapshot?: string) =>
     invoke<JobStarted & { snapshot: string }>("rename_site", { name, newName, folder, snapshot: snapshot ?? null }),
   installedApps: () => invoke<{ browsers: InstalledApp[]; editors: InstalledApp[] }>("installed_apps"),
-  openSiteUrl: (url: string) => invoke<void>("open_site_url", { url }),
+  openSiteUrl: (url: string, site?: string) => invoke<void>("open_site_url", { url, site: site ?? null }),
+  siteDetails: (name: string) => invoke<SiteDetails>("site_details", { name }),
+  setSiteBrowser: (name: string, browser: string | null) => invoke<Settings>("set_site_browser", { name, browser }),
   openInEditor: (name: string) => invoke<void>("open_in_editor", { name }),
   adminLoginTypes: () => invoke<string[]>("admin_login_types"),
   adminLogin: (name: string) => invoke<string>("admin_login", { name }),

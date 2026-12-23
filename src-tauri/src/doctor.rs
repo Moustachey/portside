@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::engine::{self, EngineStatus};
@@ -37,6 +37,9 @@ pub enum FixId {
     /// Windows: set up Portside's built-in engine (Docker Engine in its own
     /// WSL system). No extra app, no licence.
     InstallBuiltInEngine,
+    /// Point Docker at an engine that is running (`docker context use`),
+    /// when the selected one isn't.
+    UseRunningContext,
     /// UI only: run the failed action again.
     Retry,
     /// UI only: open the Health page.
@@ -111,6 +114,9 @@ pub async fn run(ddev_override: Option<&str>) -> Vec<Check> {
     let mut checks = crate::system::checks(engine.running).await;
     checks.push(ddev_check);
     checks.push(check_engine(&engine));
+    if let Some(c) = check_context(&engine).await {
+        checks.push(c);
+    }
     checks.extend(ports);
     checks.push(disk.unwrap_or_else(|_| skipped("disk", "Disk space")));
     checks.push(dns.unwrap_or_else(|_| skipped("dns", "Site addresses")));
@@ -339,6 +345,107 @@ async fn router_ports() -> String {
     .unwrap_or_default()
 }
 
+/// Every running container and the ports it publishes, one per line:
+/// `name<TAB>ports`.
+async fn published_ports() -> String {
+    let Some(docker) = paths::find_executable("docker") else {
+        return String::new();
+    };
+    process::capture(&docker, &["ps", "--format", "{{.Names}}\t{{.Ports}}"])
+        .await
+        .map(|o| o.stdout)
+        .unwrap_or_default()
+}
+
+/// The container (other than DDEV's router) publishing `port` on this
+/// computer, from `published_ports` output.
+pub fn container_on_port(ps: &str, port: u16) -> Option<String> {
+    let needle = format!(":{port}->");
+    ps.lines().find_map(|line| {
+        let (name, ports) = line.split_once('\t')?;
+        let name = name.trim();
+        (name != "ddev-router" && !name.is_empty() && ports.contains(&needle))
+            .then(|| name.to_string())
+    })
+}
+
+/// Docker contexts other than the current one that answer, if the current
+/// one doesn't. Checked one at a time, a few seconds each.
+async fn live_context(docker: &Path, current: Option<&str>) -> Option<String> {
+    let out = process::capture(docker, &["context", "ls", "--format", "{{.Name}}"])
+        .await
+        .ok()?;
+    for name in out
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && Some(*n) != current)
+        .take(6)
+    {
+        let args = [
+            "--context",
+            name,
+            "version",
+            "--format",
+            "{{.Server.Version}}",
+        ];
+        let probe = process::capture(docker, &args);
+        if let Ok(Ok(o)) = tokio::time::timeout(std::time::Duration::from_secs(5), probe).await {
+            if o.success && !o.stdout.trim().is_empty() {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Docker can have several engines set up (Docker Desktop, OrbStack,
+/// Colima, Rancher Desktop…) and talks to one at a time, its "context".
+/// If the chosen one is stopped but another is running, say so.
+async fn check_context(engine: &EngineStatus) -> Option<Check> {
+    if crate::wsl::active() || engine.docker_cli.is_none() {
+        return None;
+    }
+    let title = "Docker engine in use";
+    if std::env::var_os("DOCKER_HOST").is_some() {
+        return Some(Check::new(
+            "docker-context",
+            title,
+            if engine.running {
+                Level::Ok
+            } else {
+                Level::Warning
+            },
+            "Docker is set by the DOCKER_HOST environment variable, so Portside uses that engine.",
+        ));
+    }
+    let current = engine.context.as_deref();
+    if engine.running {
+        return current.map(|c| {
+            Check::new(
+                "docker-context",
+                title,
+                Level::Ok,
+                format!("Docker uses \"{c}\", and it's running."),
+            )
+        });
+    }
+    let docker = paths::find_executable("docker")?;
+    let live = live_context(&docker, current).await?;
+    let now = current
+        .map(|c| format!("\"{c}\""))
+        .unwrap_or_else(|| "an engine".into());
+    Some(
+        Check::new(
+            "docker-context",
+            title,
+            Level::Problem,
+            format!("Docker is set to use {now}, which isn't running, but \"{live}\" is. Switch Docker to \"{live}\" to use it."),
+        )
+        .with_fix(FixId::UseRunningContext, format!("Use {live}")),
+    )
+}
+
 pub fn router_has_port(ports: &str, port: u16) -> bool {
     ports.contains(&format!(":{port}->"))
 }
@@ -385,7 +492,15 @@ async fn check_ports() -> Vec<Check> {
         let usage = if in_use && router_has_port(&router, port) {
             PortUse::Docker("ddev-router".into())
         } else if in_use {
-            classify(port_owner(port).await.as_deref())
+            match classify(port_owner(port).await.as_deref()) {
+                // Docker holds the port, but not for DDEV's router: another
+                // tool's proxy container would stop DDEV's router starting.
+                PortUse::Docker(owner) => match container_on_port(&published_ports().await, port) {
+                    Some(name) => PortUse::Other(Some(format!("the Docker container \"{name}\""))),
+                    None => PortUse::Docker(owner),
+                },
+                other => other,
+            }
         } else {
             PortUse::Free
         };
@@ -724,6 +839,23 @@ async fn apply_inner(
             }
         }
         FixId::TrustHttps => crate::https::trust().await,
+        FixId::UseRunningContext => {
+            let docker = paths::find_executable("docker")
+                .ok_or_else(|| AppError::Fix("Portside can't find Docker.".into()))?;
+            let current = process::capture(&docker, &["context", "show"])
+                .await
+                .ok()
+                .map(|o| o.stdout.trim().to_string());
+            let live = live_context(&docker, current.as_deref())
+                .await
+                .ok_or_else(|| AppError::Fix("No other Docker engine is running now.".into()))?;
+            let out = process::capture(&docker, &["context", "use", &live]).await?;
+            if out.success {
+                Ok(format!("Docker now uses \"{live}\"."))
+            } else {
+                Err(AppError::Fix(first_line(&out.stderr)))
+            }
+        }
         FixId::Retry | FixId::OpenHealth => Err(AppError::Fix(
             "This fix is handled by the app window.".into(),
         )),
@@ -1088,6 +1220,15 @@ mod tests {
         assert_eq!(disk_level(2), Level::Problem);
         assert_eq!(disk_level(10), Level::Warning);
         assert_eq!(disk_level(100), Level::Ok);
+    }
+
+    #[test]
+    fn competing_containers_are_named() {
+        let ps = "ddev-router\t0.0.0.0:80->80/tcp, 0.0.0.0:443->443/tcp\ntraefik\t0.0.0.0:8080->80/tcp, [::]:443->443/tcp\nweb\t127.0.0.1:180->80/tcp\n";
+        assert_eq!(container_on_port(ps, 443).as_deref(), Some("traefik"));
+        assert_eq!(container_on_port(ps, 8080).as_deref(), Some("traefik"));
+        assert_eq!(container_on_port(ps, 80), None);
+        assert_eq!(container_on_port("", 80), None);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 mod apps;
 mod commands;
 mod ddev;
+mod details;
 mod devmode;
 mod doctor;
 mod engine;
@@ -173,6 +174,8 @@ pub fn run() {
             commands::installed_apps,
             commands::open_site_url,
             commands::open_in_editor,
+            commands::site_details,
+            commands::set_site_browser,
             commands::rename_site,
             commands::admin_login_types,
             commands::admin_login,

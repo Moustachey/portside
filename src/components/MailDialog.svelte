@@ -96,7 +96,7 @@
         <button class="btn" onclick={() => (confirmClear = true)} disabled={!messages.length}>Delete all…</button>
       {/if}
       {#if webUrl}
-        <button class="btn" onclick={() => api.openSiteUrl(webUrl).catch((e) => (error = errorMessage(e)))} title="Open the full mail inbox in your browser">
+        <button class="btn" onclick={() => api.openSiteUrl(webUrl, project.name).catch((e) => (error = errorMessage(e)))} title="Open the full mail inbox in your browser">
           Open in browser
         </button>
       {/if}
