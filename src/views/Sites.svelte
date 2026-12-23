@@ -93,7 +93,7 @@
       <p class="muted">{projects.length} {projects.length === 1 ? "site" : "sites"} · {runningCount} running</p>
     </div>
     <div class="tools">
-      <button class="btn btn-primary" onclick={() => (creating = true)}>New site</button>
+      <button class="btn btn-primary" data-tour="new-site" onclick={() => (creating = true)}>New site</button>
       <button class="btn" onclick={addFolder} disabled={scanning}>{scanning ? "Looking…" : "Add folder…"}</button>
       <label class="visually-hidden" for="site-filter">Filter sites</label>
       <input id="site-filter" class="search" placeholder="Filter sites" bind:value={filter} />

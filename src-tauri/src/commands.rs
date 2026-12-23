@@ -622,6 +622,7 @@ pub async fn import_database(
 pub struct ConfigChoices {
     php_versions: Vec<&'static str>,
     webservers: Vec<&'static str>,
+    node_versions: Vec<&'static str>,
 }
 
 #[tauri::command]
@@ -629,42 +630,191 @@ pub fn site_config_choices() -> ConfigChoices {
     ConfigChoices {
         php_versions: crate::dbtools::PHP_VERSIONS.to_vec(),
         webservers: crate::dbtools::WEBSERVERS.to_vec(),
+        node_versions: crate::dbtools::NODE_VERSIONS.to_vec(),
     }
 }
 
-/// Change a site's PHP version and web server (and restart it if running).
+/// A site's current settings: PHP and web server as DDEV reports them,
+/// the rest from its config.yaml.
+async fn current_config(
+    bin: &std::path::Path,
+    name: &str,
+    dir: &std::path::Path,
+) -> AppResult<crate::dbtools::SiteConfig> {
+    let yaml = std::fs::read_to_string(dir.join(".ddev").join("config.yaml")).unwrap_or_default();
+    let mut c = crate::dbtools::read_config(&yaml);
+    let out = crate::process::capture_ddev(bin, &["describe", "-j", name]).await?;
+    if let Some(d) = crate::details::parse_describe(&out.stdout) {
+        c.php = d.php_version;
+        c.webserver = d.webserver;
+    }
+    Ok(c)
+}
+
+#[tauri::command]
+pub async fn site_config(
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<crate::dbtools::SiteConfig> {
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    current_config(&bin, &name, &dir).await
+}
+
+/// Change a site's settings (only what changed) and restart it if running.
+/// New addresses outside ddev.site get a hosts line first.
 #[tauri::command]
 pub async fn set_site_config(
     app: AppHandle,
     state: State<'_, SettingsState>,
     name: String,
-    php: String,
-    webserver: String,
+    config: crate::dbtools::SiteConfig,
 ) -> AppResult<JobStarted> {
-    if !crate::dbtools::PHP_VERSIONS.contains(&php.as_str())
-        || !crate::dbtools::WEBSERVERS.contains(&webserver.as_str())
-    {
-        return Err(AppError::InvalidSettings(
-            "Pick a PHP version and web server from the lists.".into(),
-        ));
+    let mut next = config;
+    next.fqdns = next
+        .fqdns
+        .iter()
+        .map(|h| h.trim().to_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect();
+    next.env = next
+        .env
+        .iter()
+        .map(|e| e.trim().to_string())
+        .filter(|e| !e.is_empty())
+        .collect();
+    if let Some(problem) = crate::dbtools::check_change(&next) {
+        return Err(AppError::InvalidSettings(problem));
     }
     sandbox_allows(&app, &name, "reconfigured")?;
     let bin = ddev_binary(&state)?;
     let (project, dir) = site_folder(&bin, &name).await?;
-    for key in ["php_version", "webserver_type"] {
+    let now = current_config(&bin, &name, &dir).await?;
+    for key in crate::dbtools::changed_keys(&now, &next) {
         if let Some(file) = crate::dbtools::override_for(&dir, key) {
             return Err(AppError::Fix(format!(
                 "This site sets {key} in .ddev/{file}, which would undo the change. Change it there instead."
             )));
         }
     }
+    let new_hosts: Vec<String> = next
+        .fqdns
+        .iter()
+        .filter(|h| !now.fqdns.contains(h) && !h.ends_with(".ddev.site"))
+        .cloned()
+        .collect();
+    crate::hosts::add(&crate::hosts::missing(&new_hosts).await).await?;
     let running = project.status.to_lowercase().starts_with("running");
-    log::info!("{name}: PHP {php}, {webserver}");
-    start_job(
-        &app,
-        bin,
-        crate::dbtools::config_steps(&dir, &php, &webserver, running),
+    let steps = crate::dbtools::config_steps(&dir, &now, &next, running);
+    if steps.is_empty() {
+        return Err(AppError::InvalidSettings("Nothing has changed.".into()));
+    }
+    log::info!(
+        "{name}: settings changed ({})",
+        crate::dbtools::changed_keys(&now, &next).join(", ")
+    );
+    start_job(&app, bin, steps)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackSetting {
+    id: String,
+    label: String,
+    hint: String,
+    choices: Vec<String>,
+    /// What the site has now ("" when it couldn't be read, e.g. stopped).
+    current: String,
+}
+
+/// Settings that switched-on Packs offer for this site's type, with their
+/// current values (read only while the site runs).
+#[tauri::command]
+pub async fn pack_site_settings(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<Vec<PackSetting>> {
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let defs = packs::site_settings(
+        Some(&packs_dir(&app)?),
+        &current_settings(&state).enabled_packs,
+        &project.project_type.to_lowercase(),
+    );
+    let running = project.status.to_lowercase().starts_with("running");
+    let mut out = Vec::new();
+    for d in defs {
+        let mut current = String::new();
+        if running {
+            let run = crate::process::ddev_command(&bin, Some(&dir))
+                .args(&d.read)
+                .output();
+            if let Ok(Ok(o)) = tokio::time::timeout(std::time::Duration::from_secs(30), run).await {
+                if o.status.success() {
+                    current = crate::process::decode(&o.stdout)
+                        .trim()
+                        .lines()
+                        .last()
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                }
+            }
+        }
+        out.push(PackSetting {
+            id: d.id,
+            label: d.label,
+            hint: d.hint,
+            choices: d.choices,
+            current,
+        });
+    }
+    Ok(out)
+}
+
+/// Change a Pack setting on a site (one of its choices only).
+#[tauri::command]
+pub async fn apply_pack_setting(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    id: String,
+    value: String,
+) -> AppResult<JobStarted> {
+    sandbox_allows(&app, &name, "reconfigured")?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let def = packs::site_settings(
+        Some(&packs_dir(&app)?),
+        &current_settings(&state).enabled_packs,
+        &project.project_type.to_lowercase(),
     )
+    .into_iter()
+    .find(|d| d.id == id)
+    .ok_or_else(|| {
+        AppError::InvalidSettings("That setting isn't available for this site.".into())
+    })?;
+    if !def.choices.contains(&value) || !packs::safe_value(&value) {
+        return Err(AppError::InvalidSettings(
+            "Pick a value from the list.".into(),
+        ));
+    }
+    let args: Vec<String> = if value == "latest" && !def.apply_latest.is_empty() {
+        def.apply_latest.clone()
+    } else {
+        def.apply
+            .iter()
+            .map(|a| a.replace("{value}", &value))
+            .collect()
+    };
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let steps = vec![
+        ddev::Step::new(&["start", "-y"]).in_dir(&dir),
+        ddev::Step::new(&refs).in_dir(&dir),
+    ];
+    log::info!("{name}: {id} set to {value}");
+    start_job(&app, bin, steps)
 }
 
 fn packs_dir(app: &AppHandle) -> AppResult<PathBuf> {
@@ -796,10 +946,31 @@ fn plan_for(
     name: &str,
     dir: &std::path::Path,
     login: Option<&SiteLogin>,
+    extra: &std::collections::BTreeMap<String, String>,
 ) -> Vec<ddev::Step> {
     match template {
         Template::Basic(_) => sites::plan_basic(name, dir),
-        Template::Starter(st) => sites::plan_starter(st, name, dir, login),
+        Template::Starter(st) => sites::plan_starter(st, name, dir, login, extra),
+    }
+}
+
+/// What the person chose for the starter's login, or empty for defaults.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AdminChoice {
+    user: String,
+    email: String,
+    password: String,
+}
+
+fn starter_extra(
+    tpl: &Template,
+    options: &std::collections::BTreeMap<String, String>,
+    email: &str,
+) -> AppResult<std::collections::BTreeMap<String, String>> {
+    match tpl {
+        Template::Starter(st) => sites::starter_values(st, options, email),
+        Template::Basic(_) => Ok(Default::default()),
     }
 }
 
@@ -827,6 +998,7 @@ pub fn admin_links(
 }
 
 /// Create a new site and start it. Checks run before anything is written.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn create_site(
     app: AppHandle,
@@ -835,7 +1007,22 @@ pub async fn create_site(
     template: String,
     parent: Option<String>,
     domain: Option<String>,
+    options: Option<std::collections::BTreeMap<String, String>>,
+    admin: Option<AdminChoice>,
 ) -> AppResult<SiteCreated> {
+    let options = options.unwrap_or_default();
+    let admin = admin.unwrap_or_default();
+    let email = if admin.email.trim().is_empty() {
+        sites::DEFAULT_EMAIL.to_string()
+    } else {
+        admin.email.trim().to_string()
+    };
+    let user = if admin.user.trim().is_empty() {
+        sites::ADMIN_USER.to_string()
+    } else {
+        admin.user.trim().to_string()
+    };
+    sites::check_admin(&user, &email, &admin.password)?;
     let settings = current_settings(&state);
     sites::validate_new_name(&name)?;
     let domain = domain
@@ -851,6 +1038,7 @@ pub async fn create_site(
         }
     }
     let tpl = resolve_template(&app, &settings, &template)?;
+    let extra = starter_extra(&tpl, &options, &email)?;
     let bin = ddev_binary(&state)?;
     if ddev::list(&bin).await?.iter().any(|p| p.name == name) || owned_elsewhere(&name) {
         return Err(AppError::InvalidSettings(format!(
@@ -874,8 +1062,12 @@ pub async fn create_site(
     let login = match &tpl {
         Template::Starter(st) if st.login => {
             let login = SiteLogin {
-                user: sites::ADMIN_USER.into(),
-                password: sites::generate_password(),
+                user: user.clone(),
+                password: if admin.password.is_empty() {
+                    sites::generate_password()
+                } else {
+                    admin.password.clone()
+                },
             };
             // Saved first, so the login is never lost even if a later step fails.
             Logins::new(&app.path().app_data_dir()?).save(&name, &login)?;
@@ -884,7 +1076,7 @@ pub async fn create_site(
         _ => None,
     };
     sites::CreatedSites::new(&app.path().app_data_dir()?).add(&name, &dir)?;
-    let mut steps = plan_for(&tpl, &name, &dir, login.as_ref());
+    let mut steps = plan_for(&tpl, &name, &dir, login.as_ref(), &extra);
     if let Some(d) = &domain {
         steps = sites::with_domain(steps, d, &dir);
     }
@@ -1062,6 +1254,7 @@ pub fn site_login(app: AppHandle, name: String) -> AppResult<Option<SiteLogin>> 
 }
 
 /// Finish setting up a new site after a failed step (the Try again button).
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn resume_site(
     app: AppHandle,
@@ -1070,6 +1263,8 @@ pub async fn resume_site(
     template: String,
     folder: String,
     domain: Option<String>,
+    options: Option<std::collections::BTreeMap<String, String>>,
+    email: Option<String>,
 ) -> AppResult<JobStarted> {
     let settings = current_settings(&state);
     sites::validate_new_name(&name)?;
@@ -1083,7 +1278,12 @@ pub async fn resume_site(
     }
     let tpl = resolve_template(&app, &settings, &template)?;
     let login = Logins::new(&app.path().app_data_dir()?).get(&name);
-    let mut plan = plan_for(&tpl, &name, &dir, login.as_ref());
+    let email = email
+        .filter(|e| !e.trim().is_empty())
+        .unwrap_or_else(|| sites::DEFAULT_EMAIL.to_string());
+    sites::check_admin(sites::ADMIN_USER, &email, "")?;
+    let extra = starter_extra(&tpl, &options.unwrap_or_default(), &email)?;
+    let mut plan = plan_for(&tpl, &name, &dir, login.as_ref(), &extra);
     if let Some(d) = &domain {
         plan = sites::with_domain(plan, d, &dir);
     }

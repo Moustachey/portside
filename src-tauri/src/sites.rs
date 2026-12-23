@@ -132,6 +132,7 @@ pub fn plan_starter(
     name: &str,
     dir: &Path,
     login: Option<&SiteLogin>,
+    extra: &std::collections::BTreeMap<String, String>,
 ) -> Vec<Step> {
     let fill = |arg: &str| {
         let mut a = arg.replace("{name}", name);
@@ -139,6 +140,10 @@ pub fn plan_starter(
             a = a
                 .replace("{user}", &l.user)
                 .replace("{password}", &l.password);
+        }
+        // {email} and {option:<id>}, already checked.
+        for (k, v) in extra {
+            a = a.replace(&format!("{{{k}}}"), v);
         }
         a
     };
@@ -155,6 +160,66 @@ pub fn plan_starter(
             step
         })
         .collect()
+}
+
+/// Admin email used when the person doesn't give one.
+pub const DEFAULT_EMAIL: &str = "admin@example.test";
+
+/// Values for `{email}` and `{option:<id>}` in a starter's steps: the
+/// person's choices (each must be one of the option's choices), else the
+/// defaults.
+pub fn starter_values(
+    st: &StarterDef,
+    chosen: &std::collections::BTreeMap<String, String>,
+    email: &str,
+) -> AppResult<std::collections::BTreeMap<String, String>> {
+    let mut out = std::collections::BTreeMap::new();
+    out.insert("email".to_string(), email.to_string());
+    for o in &st.options {
+        let v = chosen
+            .get(&o.id)
+            .cloned()
+            .unwrap_or_else(|| o.default.clone());
+        if !o.choices.contains(&v) {
+            return Err(AppError::InvalidSettings(format!(
+                "Pick {} from the list.",
+                o.label.to_lowercase()
+            )));
+        }
+        out.insert(format!("option:{}", o.id), v);
+    }
+    Ok(out)
+}
+
+/// Check an admin login the person typed. An empty password means
+/// Portside makes one.
+pub fn check_admin(user: &str, email: &str, password: &str) -> AppResult<()> {
+    let user_ok = (1..=60).contains(&user.len())
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'));
+    if !user_ok {
+        return Err(AppError::InvalidSettings(
+            "Use letters, numbers and . _ - @ for the user name.".into(),
+        ));
+    }
+    let email_ok = email.len() <= 100
+        && !email.contains(char::is_whitespace)
+        && email
+            .split_once('@')
+            .is_some_and(|(a, d)| !a.is_empty() && d.contains('.') && !d.starts_with('.'));
+    if !email_ok {
+        return Err(AppError::InvalidSettings(
+            "That email address doesn't look right.".into(),
+        ));
+    }
+    if !password.is_empty() && (password.chars().count() < 8 || password.contains(['\n', '\r'])) {
+        return Err(AppError::InvalidSettings(
+            "Use at least 8 characters for the password, or leave it empty for a strong one."
+                .into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Drop the steps whose results are already on disk, so an interrupted
@@ -943,6 +1008,7 @@ mod tests {
             label: "Demo".into(),
             description: String::new(),
             login: true,
+            options: Vec::new(),
             steps: vec![
                 StepDef {
                     args: vec!["config".into(), "--project-name={name}".into()],
@@ -1022,6 +1088,7 @@ mod tests {
             "blog",
             Path::new("/sites/blog"),
             Some(&login),
+            &Default::default(),
         );
         assert_eq!(steps[0].args[1], "--project-name=blog");
         assert_eq!(steps[2].args[1], "setup --user=admin --pass=s3cretPW");
@@ -1032,16 +1099,38 @@ mod tests {
     }
 
     #[test]
+    fn starter_values_and_admin_checks() {
+        let st =
+            packs::find_starter(None, &["wordpress".to_string()], "wordpress/wordpress").unwrap();
+        let v = starter_values(&st, &Default::default(), DEFAULT_EMAIL).unwrap();
+        assert_eq!(v["option:version"], "latest");
+        let mut pick = std::collections::BTreeMap::new();
+        pick.insert("version".to_string(), "not-a-version".to_string());
+        assert!(starter_values(&st, &pick, DEFAULT_EMAIL).is_err());
+        assert!(check_admin("luke", "me@example.com", "").is_ok());
+        assert!(check_admin("luke smith", "me@example.com", "").is_err());
+        assert!(check_admin("luke", "nope", "").is_err());
+        assert!(check_admin("luke", "me@example.com", "short").is_err());
+    }
+
+    #[test]
     fn resume_skips_finished_steps() {
         let d = tmp("resume");
         std::fs::create_dir_all(d.join(".ddev")).unwrap();
         std::fs::write(d.join(".ddev/config.yaml"), "").unwrap();
-        let steps = resume(plan_starter(&demo_starter(), "blog", &d, None), &d);
+        let steps = resume(
+            plan_starter(&demo_starter(), "blog", &d, None, &Default::default()),
+            &d,
+        );
         let first: Vec<&str> = steps.iter().map(|s| s.args[0].as_str()).collect();
         assert_eq!(first, vec!["start", "exec"]);
         std::fs::write(d.join("installed"), "").unwrap();
         assert_eq!(
-            resume(plan_starter(&demo_starter(), "blog", &d, None), &d).len(),
+            resume(
+                plan_starter(&demo_starter(), "blog", &d, None, &Default::default()),
+                &d
+            )
+            .len(),
             1
         );
         std::fs::remove_dir_all(&d).unwrap();
@@ -1061,6 +1150,7 @@ mod tests {
                 "site",
                 Path::new("/s/site"),
                 st.login.then_some(&login),
+                &starter_values(&st, &Default::default(), DEFAULT_EMAIL).unwrap(),
             );
             assert!(!steps.is_empty());
             for s in &steps {

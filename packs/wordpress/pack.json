@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "wordpress",
   "name": "WordPress Pack",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Adds a one-click WordPress starter (downloaded and installed, with an admin login Portside remembers) and an Admin button that logs you in with one click.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/wordpress",
@@ -15,10 +15,19 @@
       "label": "WordPress",
       "description": "Downloaded and installed, with an admin login ready.",
       "login": true,
+      "options": [
+        {
+          "id": "version",
+          "label": "WordPress version",
+          "hint": "Latest is recommended. Pick an older one to match a live site.",
+          "choices": ["latest", "7.1", "7.0", "6.9", "6.8", "6.7"],
+          "default": "latest"
+        }
+      ],
       "steps": [
         { "args": ["config", "--project-name={name}", "--project-type=wordpress"], "doneWhen": ".ddev/config.yaml" },
         { "args": ["start", "-y"] },
-        { "args": ["wp", "core", "download"], "doneWhen": "wp-includes" },
+        { "args": ["wp", "core", "download", "--version={option:version}"], "doneWhen": "wp-includes" },
         {
           "args": [
             "wp", "core", "install",
@@ -26,7 +35,7 @@
             "--title={name}",
             "--admin_user={user}",
             "--admin_password={password}",
-            "--admin_email=admin@example.test",
+            "--admin_email={email}",
             "--skip-email"
           ]
         }
@@ -34,6 +43,19 @@
     }
   ],
   "adminLinks": { "wordpress": "/wp-admin/" },
+  "siteSettings": {
+    "wordpress": [
+      {
+        "id": "version",
+        "label": "WordPress version",
+        "hint": "Take a snapshot first (More > Snapshots) so you can go back.",
+        "choices": ["latest", "7.1", "7.0", "6.9", "6.8", "6.7"],
+        "read": ["wp", "core", "version"],
+        "apply": ["wp", "core", "update", "--version={value}", "--force"],
+        "applyLatest": ["wp", "core", "update"]
+      }
+    ]
+  },
   "adminLogin": {
     "wordpress": {
       "files": { "wp-content/mu-plugins/portside-login.php": "files/portside-login.php" },

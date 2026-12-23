@@ -44,6 +44,9 @@ pub struct StarterInfo {
     pub pack_name: String,
     /// False when its Pack is switched off.
     pub available: bool,
+    /// The starter makes an admin login (the person may choose their own).
+    pub login: bool,
+    pub options: Vec<StarterOption>,
 }
 
 /// Starters from every valid Pack, switched on or not, so the person can
@@ -63,6 +66,8 @@ pub fn starters(user_dir: Option<&Path>, enabled: &[String]) -> Vec<StarterInfo>
                     pack_id: m.id.clone(),
                     pack_name: m.name.clone(),
                     available: on,
+                    login: st.login,
+                    options: st.options.clone(),
                 })
                 .collect::<Vec<_>>()
         })
@@ -126,6 +131,9 @@ pub struct Manifest {
     /// created with a saved login.
     #[serde(default)]
     pub admin_login: BTreeMap<String, AdminLoginDef>,
+    /// Settings for existing sites, per DDEV project type.
+    #[serde(default)]
+    pub site_settings: BTreeMap<String, Vec<SiteSettingDef>>,
 }
 
 /// How a Pack logs the person in to a site's admin area with one click.
@@ -207,7 +215,60 @@ pub struct StarterDef {
     /// `{password}`.
     #[serde(default)]
     pub login: bool,
+    /// Choices shown in the New site dialog, used in steps as `{option:<id>}`.
+    #[serde(default)]
+    pub options: Vec<StarterOption>,
     pub steps: Vec<StepDef>,
+}
+
+/// A choice for a starter, such as which version to install.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StarterOption {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+    pub choices: Vec<String>,
+    pub default: String,
+}
+
+/// A setting a Pack can change on an existing site of its type, such as
+/// the installed platform version. `read` prints the current value; `apply`
+/// changes it, with `{value}` filled in (`applyLatest` for "latest").
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SiteSettingDef {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+    pub choices: Vec<String>,
+    pub read: Vec<String>,
+    pub apply: Vec<String>,
+    #[serde(default)]
+    pub apply_latest: Vec<String>,
+}
+
+/// Settings from switched-on Packs for a DDEV project type.
+pub fn site_settings(
+    user_dir: Option<&Path>,
+    enabled: &[String],
+    kind: &str,
+) -> Vec<SiteSettingDef> {
+    list(user_dir, enabled)
+        .into_iter()
+        .filter(|p| p.enabled && p.problems.is_empty())
+        .filter_map(|p| p.manifest)
+        .flat_map(|mut m| m.site_settings.remove(kind).unwrap_or_default())
+        .collect()
+}
+
+/// A value safe to pass to a command: letters, digits, dots and dashes.
+pub fn safe_value(v: &str) -> bool {
+    (1..=40).contains(&v.len())
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -242,7 +303,7 @@ pub const STARTER_COMMANDS: &[&str] = &[
     "add-on",
 ];
 
-const PLACEHOLDERS: &[&str] = &["{name}", "{user}", "{password}"];
+const PLACEHOLDERS: &[&str] = &["{name}", "{user}", "{password}", "{email}"];
 
 /// `ddev` commands an admin login may run: platform command-line tools only.
 pub const LOGIN_COMMANDS: &[&str] = &[
@@ -301,6 +362,20 @@ fn check_admin_login(kind: &str, def: &AdminLoginDef, m: &Manifest, problems: &m
 
 fn check_starter(st: &StarterDef, problems: &mut Vec<String>) {
     let who = format!("starter \"{}\"", st.id);
+    for o in &st.options {
+        if !valid_id(&o.id) || o.choices.is_empty() || !o.choices.contains(&o.default) {
+            problems.push(format!(
+                "{who}: option \"{}\" needs an id, choices and a default from its choices.",
+                o.id
+            ));
+        }
+        if o.choices.iter().any(|c| !safe_value(c)) {
+            problems.push(format!(
+                "{who}: option \"{}\" choices may only use letters, digits, dots and dashes.",
+                o.id
+            ));
+        }
+    }
     if !valid_id(&st.id) {
         problems.push(format!(
             "{who}: id must be lower case letters, digits or dashes."
@@ -325,7 +400,14 @@ fn check_starter(st: &StarterDef, problems: &mut Vec<String>) {
             while let Some(start) = rest.find('{') {
                 let tail = &rest[start..];
                 match tail.find('}') {
-                    Some(end) if PLACEHOLDERS.contains(&&tail[..=end]) => rest = &tail[end + 1..],
+                    Some(end)
+                        if PLACEHOLDERS.contains(&&tail[..=end])
+                            || tail[1..end]
+                                .strip_prefix("option:")
+                                .is_some_and(|id| st.options.iter().any(|o| o.id == id)) =>
+                    {
+                        rest = &tail[end + 1..]
+                    }
                     _ => {
                         problems.push(format!("{who}: \"{arg}\" uses an unknown {{placeholder}}."));
                         break;
@@ -461,6 +543,33 @@ pub fn check(text: &str, folder: &str) -> (Option<Manifest>, Vec<String>) {
     for (kind, def) in &manifest.admin_login {
         check_admin_login(kind, def, &manifest, &mut problems);
     }
+    for (kind, defs) in &manifest.site_settings {
+        for d in defs {
+            let who = format!("siteSettings \"{kind}\" \"{}\"", d.id);
+            let cmd_ok = |args: &[String]| {
+                args.first()
+                    .is_some_and(|c| LOGIN_COMMANDS.contains(&c.as_str()))
+            };
+            if !valid_id(&d.id) || d.choices.is_empty() || d.choices.iter().any(|c| !safe_value(c))
+            {
+                problems.push(format!("{who}: needs an id and simple choices."));
+            }
+            if !cmd_ok(&d.read)
+                || !cmd_ok(&d.apply)
+                || (!d.apply_latest.is_empty() && !cmd_ok(&d.apply_latest))
+            {
+                problems.push(format!(
+                    "{who}: read and apply must run an allowed command."
+                ));
+            }
+            if !d.apply.iter().any(|a| a.contains("{value}")) {
+                problems.push(format!("{who}: apply must use {{value}}."));
+            }
+            if !manifest.permissions.iter().any(|p| p == "run-ddev") {
+                problems.push(format!("{who}: needs the \"run-ddev\" permission."));
+            }
+        }
+    }
     (Some(manifest), problems)
 }
 
@@ -540,6 +649,30 @@ mod tests {
         assert!(login.files[0].1.contains("IS_DDEV_PROJECT"));
         assert!(login.path.contains("{token}"));
         assert_eq!(admin_login_types(None, &on), vec!["wordpress".to_string()]);
+    }
+
+    #[test]
+    fn starter_options_and_site_settings_come_from_the_pack() {
+        let on = vec!["wordpress".to_string()];
+        let st = starters(None, &on)
+            .into_iter()
+            .find(|s| s.key == "wordpress/wordpress")
+            .unwrap();
+        assert!(st.login);
+        let v = st.options.iter().find(|o| o.id == "version").unwrap();
+        assert_eq!(v.default, "latest");
+        assert!(!site_settings(None, &on, "wordpress").is_empty());
+        assert!(site_settings(None, &[], "wordpress").is_empty());
+        assert!(safe_value("7.1"));
+        assert!(!safe_value("7.1; rm"));
+        let bad = r#"{"schemaVersion":1,"id":"demo","name":"Demo","version":"1.0.0","permissions":["run-ddev"],
+            "starters":[{"id":"s","label":"S","options":[{"id":"v","label":"V","choices":["1"],"default":"2"}],
+              "steps":[{"args":["start","{option:nope}"]}]}]}"#;
+        let (_, problems) = check(bad, "demo");
+        assert!(problems
+            .iter()
+            .any(|p| p.contains("default from its choices")));
+        assert!(problems.iter().any(|p| p.contains("unknown {placeholder}")));
     }
 
     #[test]

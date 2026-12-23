@@ -6,6 +6,7 @@
     api,
     errorMessage,
     type Check,
+    type InstalledApp,
     type PackEntry,
     type Recommendation,
     type Settings,
@@ -27,7 +28,7 @@
     onDone: (settings: Settings, createSite: boolean) => void;
   } = $props();
 
-  const steps = ["Welcome", "Essentials", "Sites folder", "Platforms", "Done"] as const;
+  const steps = ["Welcome", "Essentials", "Sites folder", "Platforms", "Preferences", "Done"] as const;
   let step = $state(0);
   let error = $state<string | null>(null);
 
@@ -144,13 +145,50 @@
     }
   }
 
+  // Preferences (all optional; "Skip" keeps the defaults).
   // svelte-ignore state_referenced_locally
   let mode = $state<"simple" | "pro">(settings.mode ?? "simple");
+  // svelte-ignore state_referenced_locally
+  let theme = $state<Settings["theme"]>(settings.theme);
+  // svelte-ignore state_referenced_locally
+  let domain = $state(settings.siteDomain ?? "");
+  // svelte-ignore state_referenced_locally
+  let browser = $state(settings.browser ?? "");
+  // svelte-ignore state_referenced_locally
+  let editor = $state(settings.editor ?? "");
+  // svelte-ignore state_referenced_locally
+  let keepRunning = $state(settings.closeBehaviour === "keep-running");
+  // svelte-ignore state_referenced_locally
+  let checkUpdates = $state(settings.checkUpdatesOnLaunch);
+  let prefsChosen = $state(false);
+  let apps = $state<{ browsers: InstalledApp[]; editors: InstalledApp[] }>({ browsers: [], editors: [] });
+  const cleanDomain = $derived(domain.trim().toLowerCase().replace(/^\.+/, ""));
+  const domainOk = $derived(!cleanDomain || /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(cleanDomain));
+  $effect(() => {
+    if (step === 4 && !apps.browsers.length && !apps.editors.length) {
+      api.installedApps().then((a) => (apps = a)).catch(() => {});
+    }
+  });
 
   async function finish(createSite: boolean) {
     try {
       const fresh = await api.getSettings();
-      const saved = await api.updateSettings({ ...fresh, onboarded: true, sitesFolder: folder || null, mode });
+      const saved = await api.updateSettings({
+        ...fresh,
+        onboarded: true,
+        sitesFolder: folder || null,
+        ...(prefsChosen
+          ? {
+              mode,
+              theme,
+              siteDomain: cleanDomain && cleanDomain !== "ddev.site" ? cleanDomain : null,
+              browser: browser || null,
+              editor: editor || null,
+              closeBehaviour: trayAvailable ? (keepRunning ? "keep-running" : "quit") : fresh.closeBehaviour,
+              checkUpdatesOnLaunch: checkUpdates,
+            }
+          : {}),
+      });
       onDone(saved, createSite);
     } catch (e) {
       error = errorMessage(e);
@@ -385,21 +423,72 @@
           </li>
         {/each}
       </ul>
-      <fieldset class="mode">
-        <legend><strong>How much do you want to see?</strong></legend>
-        <label class="radio">
-          <input type="radio" name="mode" checked={mode === "simple"} onchange={() => (mode = "simple")} />
-          <span>Simple <span class="muted small">Plain labels, details tucked away. Good if you're new to this.</span></span>
-        </label>
-        <label class="radio">
-          <input type="radio" name="mode" checked={mode === "pro"} onchange={() => (mode = "pro")} />
-          <span>Pro <span class="muted small">DDEV commands, full output and a denser layout.</span></span>
-        </label>
-      </fieldset>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="buttons">
         <button class="btn btn-ghost" onclick={() => (step = 2)}>Back</button>
         <button class="btn btn-primary" onclick={next}>Continue</button>
+      </div>
+    {:else if step === 4}
+      <h1>A few preferences</h1>
+      <p class="muted">All optional. Skip this to use the defaults, and change any of it later in Settings.</p>
+      <div class="prefs">
+        <fieldset class="mode">
+          <legend><strong>How much do you want to see?</strong></legend>
+          <label class="radio">
+            <input type="radio" name="mode" checked={mode === "simple"} onchange={() => (mode = "simple")} />
+            <span>Simple <span class="muted small">Plain labels, details tucked away. Good if you're new to this.</span></span>
+          </label>
+          <label class="radio">
+            <input type="radio" name="mode" checked={mode === "pro"} onchange={() => (mode = "pro")} />
+            <span>Pro <span class="muted small">DDEV commands, full output and a denser layout.</span></span>
+          </label>
+        </fieldset>
+        <fieldset class="mode">
+          <legend><strong>Look</strong></legend>
+          <div class="inline">
+            {#each [["system", "Match my computer"], ["light", "Light"], ["dark", "Dark"]] as [value, label] (value)}
+              <label class="radio"><input type="radio" name="theme" checked={theme === value} onchange={() => (theme = value as Settings["theme"])} /> {label}</label>
+            {/each}
+          </div>
+        </fieldset>
+        <label class="pref">
+          <strong>Address ending for new sites</strong>
+          <span class="address"><span class="mono">my-site.</span><input class="mono" bind:value={domain} placeholder="ddev.site" spellcheck="false" autocomplete="off" /></span>
+          <span class="muted small">ddev.site works straight away. Others (like local or test) ask for your password when a site is made.</span>
+        </label>
+        <div class="pair">
+          <label class="pref">
+            <strong>Open sites in</strong>
+            <select bind:value={browser}>
+              <option value="">My default browser</option>
+              {#each apps.browsers as b (b.id)}<option value={b.id}>{b.name}</option>{/each}
+            </select>
+          </label>
+          <label class="pref">
+            <strong>Code editor</strong>
+            <select bind:value={editor}>
+              <option value="">The first one found</option>
+              {#each apps.editors as ed (ed.id)}<option value={ed.id}>{ed.name}</option>{/each}
+            </select>
+          </label>
+        </div>
+        {#if trayAvailable}
+          <label class="check">
+            <input type="checkbox" bind:checked={keepRunning} />
+            <span>Keep Portside in the {os === "macos" ? "menu bar" : "system tray"} when I close the window</span>
+          </label>
+        {/if}
+        <label class="check">
+          <input type="checkbox" bind:checked={checkUpdates} />
+          <span>Check for Portside updates when it opens</span>
+        </label>
+      </div>
+      {#if !domainOk}<p class="error" role="alert">Use lower case letters, numbers, dashes and dots for the address ending, like local or test.</p>{/if}
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+      <div class="buttons">
+        <button class="btn btn-ghost" onclick={() => (step = 3)}>Back</button>
+        <button class="btn" onclick={() => ((prefsChosen = false), next())}>Skip, use defaults</button>
+        <button class="btn btn-primary" disabled={!domainOk} onclick={() => ((prefsChosen = true), next())}>Continue</button>
       </div>
     {:else}
       <h1>{essentialsOk ? "You're all set" : "Almost there"}</h1>

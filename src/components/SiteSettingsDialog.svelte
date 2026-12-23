@@ -1,45 +1,65 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorMessage, type Project } from "../lib/api";
+  import { api, errorMessage, type PackSetting, type Project, type SiteConfig } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
 
   let { project, onClose }: { project: Project; onClose: () => void } = $props();
 
   let dialog: HTMLDialogElement;
-  let phpVersions = $state<string[]>([]);
-  let webservers = $state<string[]>([]);
+  let choices = $state({ phpVersions: [] as string[], webservers: [] as string[], nodeVersions: [] as string[] });
+  let original = $state<SiteConfig | null>(null);
   let php = $state("");
   let webserver = $state("");
-  let original = $state({ php: "", webserver: "" });
+  let nodejs = $state("");
+  let fqdns = $state("");
+  let env = $state("");
   let error = $state<string | null>(null);
-  let loading = $state(true);
+  let saving = $state(false);
+  let packSettings = $state<PackSetting[]>([]);
+  let packPick = $state<Record<string, string>>({});
   const busy = $derived(jobs.isBusy(project.name));
   const running = $derived(project.status.toLowerCase().startsWith("running"));
-  const changed = $derived(php !== original.php || webserver !== original.webserver);
+
+  const lines = (text: string) =>
+    text
+      .split(/[\n,]/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+  const next = $derived<SiteConfig>({ php, webserver, nodejs, fqdns: lines(fqdns).map((h) => h.toLowerCase()), env: env.split("\n").map((l) => l.trim()).filter(Boolean) });
+  const changed = $derived(!!original && JSON.stringify(next) !== JSON.stringify(original));
+  const newOutside = $derived(
+    next.fqdns.filter((h) => !original?.fqdns.includes(h) && !h.endsWith(".ddev.site")).length > 0,
+  );
 
   const serverLabels: Record<string, string> = { "nginx-fpm": "nginx", "apache-fpm": "Apache" };
+  const withCurrent = (list: string[], v: string) => (v && !list.includes(v) ? [...list, v] : list);
 
   onMount(async () => {
     dialog.showModal();
     try {
-      const [choices, d] = await Promise.all([api.siteConfigChoices(), api.siteDetails(project.name)]);
-      original = { php: d.phpVersion, webserver: d.webserver };
-      php = d.phpVersion;
-      webserver = d.webserver;
-      // Keep the site's current values in the lists even if they're unusual.
-      phpVersions = choices.phpVersions.includes(php) || !php ? choices.phpVersions : [...choices.phpVersions, php];
-      webservers = choices.webservers.includes(webserver) || !webserver ? choices.webservers : [...choices.webservers, webserver];
+      const [c, cfg] = await Promise.all([api.siteConfigChoices(), api.siteConfig(project.name)]);
+      choices = {
+        phpVersions: withCurrent(c.phpVersions, cfg.php),
+        webservers: withCurrent(c.webservers, cfg.webserver),
+        nodeVersions: withCurrent(c.nodeVersions, cfg.nodejs),
+      };
+      original = cfg;
+      php = cfg.php;
+      webserver = cfg.webserver;
+      nodejs = cfg.nodejs;
+      fqdns = cfg.fqdns.join("\n");
+      env = cfg.env.join("\n");
+      packSettings = await api.packSiteSettings(project.name).catch(() => []);
     } catch (e) {
       error = errorMessage(e);
-    } finally {
-      loading = false;
     }
   });
 
-  async function apply(e: SubmitEvent) {
-    e.preventDefault();
+  async function applyPack(p: PackSetting) {
+    const value = packPick[p.id] ?? "";
+    if (!value) return;
     try {
-      jobs.add(await api.setSiteConfig(project.name, php, webserver), `Changing ${project.name} to PHP ${php}`, {
+      jobs.add(await api.applyPackSetting(project.name, p.id, value), `${p.label}: ${value} on ${project.name}`, {
         project: project.name,
       });
       dialog.close();
@@ -47,34 +67,87 @@
       error = errorMessage(err);
     }
   }
+
+  async function apply(e: SubmitEvent) {
+    e.preventDefault();
+    saving = true;
+    error = null;
+    try {
+      jobs.add(await api.setSiteConfig(project.name, next), `Updating the settings of ${project.name}`, {
+        project: project.name,
+      });
+      dialog.close();
+    } catch (err) {
+      error = errorMessage(err);
+    } finally {
+      saving = false;
+    }
+  }
 </script>
 
 <dialog bind:this={dialog} onclose={onClose} aria-labelledby="cfg-title">
-  <h2 id="cfg-title">PHP and web server <span class="muted">{project.name}</span></h2>
+  <h2 id="cfg-title">Site settings <span class="muted">{project.name}</span></h2>
   {#if error}<p class="warn" role="alert">{error}</p>{/if}
-  {#if loading}
-    <p class="muted">Loading…</p>
+  {#if !original}
+    {#if !error}<p class="muted">Loading…</p>{/if}
   {:else}
     <form onsubmit={apply}>
+      <div class="grid">
+        <label class="field">
+          <span>PHP version</span>
+          <select bind:value={php}>
+            {#each choices.phpVersions as v (v)}<option value={v}>PHP {v}{v === original.php ? " (now)" : ""}</option>{/each}
+          </select>
+        </label>
+        <label class="field">
+          <span>Web server</span>
+          <select bind:value={webserver}>
+            {#each choices.webservers as w (w)}<option value={w}>{serverLabels[w] ?? w}{w === original.webserver ? " (now)" : ""}</option>{/each}
+          </select>
+        </label>
+        <label class="field">
+          <span>Node.js</span>
+          <select bind:value={nodejs}>
+            {#if !original.nodejs}<option value="">DDEV's default (now)</option>{/if}
+            {#each choices.nodeVersions as v (v)}<option value={v}>Node.js {v}{v === original.nodejs ? " (now)" : ""}</option>{/each}
+          </select>
+        </label>
+      </div>
+
       <label class="field">
-        <span>PHP version</span>
-        <select bind:value={php}>
-          {#each phpVersions as v (v)}<option value={v}>PHP {v}{v === original.php ? " (now)" : ""}</option>{/each}
-        </select>
+        <span>Extra addresses <span class="muted">(one per line, for example shop.local)</span></span>
+        <textarea bind:value={fqdns} rows="3" spellcheck="false" autocomplete="off"></textarea>
       </label>
+      {#if newOutside}
+        <p class="muted small">New addresses outside ddev.site are added to your computer, which asks for your password once.</p>
+      {/if}
+
       <label class="field">
-        <span>Web server</span>
-        <select bind:value={webserver}>
-          {#each webservers as w (w)}<option value={w}>{serverLabels[w] ?? w}{w === original.webserver ? " (now)" : ""}</option>{/each}
-        </select>
+        <span>Environment variables <span class="muted">(one per line, NAME=value)</span></span>
+        <textarea bind:value={env} rows="3" spellcheck="false" autocomplete="off" class="mono"></textarea>
       </label>
+
       <p class="muted">
         Saved in the site's .ddev/config.yaml{running ? ", then the site restarts" : ""}. Your files and database aren't
         touched.
       </p>
+      {#each packSettings as p (p.id)}
+        <div class="field">
+          <label for="pack-{p.id}">{p.label} <span class="muted">{p.current ? `(now ${p.current})` : running ? "" : "(start the site to see the current one)"}</span></label>
+          <div class="row">
+            <select id="pack-{p.id}" value={packPick[p.id] ?? ""} onchange={(e) => (packPick[p.id] = e.currentTarget.value)}>
+              <option value="">Keep as it is</option>
+              {#each p.choices as c (c)}<option value={c}>{c === "latest" ? "Latest" : c}</option>{/each}
+            </select>
+            <button type="button" class="btn" disabled={!packPick[p.id] || busy} onclick={() => applyPack(p)}>Change</button>
+          </div>
+          {#if p.hint}<span class="muted small">{p.hint}</span>{/if}
+        </div>
+      {/each}
+
       <div class="buttons">
         <button type="button" class="btn" onclick={() => dialog.close()}>Cancel</button>
-        <button type="submit" class="btn btn-primary" disabled={!changed || busy}>Apply</button>
+        <button type="submit" class="btn btn-primary" disabled={!changed || busy || saving}>{saving ? "Saving…" : "Apply"}</button>
       </div>
     </form>
   {/if}
@@ -82,7 +155,8 @@
 
 <style>
   dialog {
-    width: min(440px, calc(100vw - 48px));
+    width: min(560px, calc(100vw - 48px));
+    max-height: calc(100vh - 48px);
     border: 1px solid var(--ps-border);
     border-radius: var(--ps-radius);
     background: var(--ps-surface);
@@ -97,13 +171,19 @@
     font-size: var(--ps-font-size-lg);
     margin-bottom: var(--ps-space-3);
   }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--ps-space-3);
+  }
   .field {
     display: flex;
     flex-direction: column;
     gap: var(--ps-space-1);
     margin-bottom: var(--ps-space-3);
   }
-  select {
+  select,
+  textarea {
     font: inherit;
     padding: 6px 10px;
     border: 1px solid var(--ps-border);
@@ -111,8 +191,24 @@
     background: var(--ps-surface);
     color: var(--ps-text);
   }
+  textarea {
+    resize: vertical;
+  }
+  .row {
+    display: flex;
+    gap: var(--ps-space-2);
+  }
+  .row select {
+    flex: 1;
+  }
+  .mono {
+    font-family: var(--ps-font-mono);
+  }
   p {
     margin: 0 0 var(--ps-space-2);
+  }
+  .small {
+    font-size: var(--ps-font-size-sm);
   }
   .warn {
     padding: var(--ps-space-2) var(--ps-space-3);

@@ -61,6 +61,8 @@ pub struct Settings {
     pub sandbox_ddev: Option<bool>,
     /// First-run setup has been finished or skipped.
     pub onboarded: bool,
+    /// The short tour after setup has been seen or skipped.
+    pub tour_done: bool,
     /// Folder for new sites. Empty means `~/Sites`.
     pub sites_folder: Option<String>,
     /// Ids of Packs the person has switched on. Empty by default.
@@ -97,6 +99,7 @@ impl Default for Settings {
             prerelease_updates: false,
             sandbox_ddev: None,
             onboarded: false,
+            tour_done: false,
             sites_folder: None,
             enabled_packs: Vec::new(),
             builtin_engine: false,

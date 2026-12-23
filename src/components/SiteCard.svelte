@@ -227,7 +227,7 @@
           <button role="menuitem" onclick={() => choose(openEditor)}>Open in editor</button>
           <button role="menuitem" onclick={() => choose(() => (showSnapshots = true))}>Snapshots…</button>
           <button role="menuitem" onclick={() => choose(() => (showDatabase = true))}>Database…</button>
-          <button role="menuitem" onclick={() => choose(() => (showSettings = true))} disabled={busy}>PHP and web server…</button>
+          <button role="menuitem" onclick={() => choose(() => (showSettings = true))} disabled={busy}>Site settings…</button>
           <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
           <button role="menuitem" onclick={() => choose(() => (showRename = true))} disabled={busy}>
             Rename…

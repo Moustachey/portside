@@ -15,6 +15,142 @@ pub const PHP_VERSIONS: &[&str] = &[
 ];
 /// Web servers offered in the site settings.
 pub const WEBSERVERS: &[&str] = &["apache-fpm", "nginx-fpm"];
+/// Node.js versions offered in the site settings.
+pub const NODE_VERSIONS: &[&str] = &["18", "20", "22", "24"];
+
+/// The settings Portside can change without anyone editing files.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SiteConfig {
+    pub php: String,
+    pub webserver: String,
+    /// Empty: DDEV's default.
+    pub nodejs: String,
+    /// Extra full addresses, e.g. "shop.local".
+    pub fqdns: Vec<String>,
+    /// Environment variables for the web container, as KEY=value.
+    pub env: Vec<String>,
+}
+
+fn unquote(v: &str) -> String {
+    let v = v.split(" #").next().unwrap_or(v).trim();
+    v.trim_matches(['"', '\'']).to_string()
+}
+
+/// A top-level `key: value` from DDEV's config.yaml.
+pub fn yaml_scalar(yaml: &str, key: &str) -> String {
+    let prefix = format!("{key}:");
+    yaml.lines()
+        .find_map(|l| l.strip_prefix(&prefix).map(unquote))
+        .unwrap_or_default()
+}
+
+/// A top-level list from DDEV's config.yaml, inline (`[a, b]`) or one
+/// `- item` per line.
+pub fn yaml_list(yaml: &str, key: &str) -> Vec<String> {
+    let prefix = format!("{key}:");
+    let mut lines = yaml.lines();
+    while let Some(l) = lines.next() {
+        let Some(rest) = l.strip_prefix(&prefix) else {
+            continue;
+        };
+        let rest = rest.split(" #").next().unwrap_or(rest).trim();
+        if let Some(inner) = rest.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            return inner
+                .split(',')
+                .map(unquote)
+                .filter(|v| !v.is_empty())
+                .collect();
+        }
+        if !rest.is_empty() {
+            return vec![unquote(rest)];
+        }
+        let mut out = Vec::new();
+        for item in lines.by_ref() {
+            let t = item.trim();
+            if let Some(v) = t.strip_prefix("- ") {
+                out.push(unquote(v));
+            } else if t.is_empty() || t.starts_with('#') {
+                continue;
+            } else {
+                break;
+            }
+        }
+        return out;
+    }
+    Vec::new()
+}
+
+/// Node, extra addresses and environment from a site's config.yaml.
+pub fn read_config(yaml: &str) -> SiteConfig {
+    SiteConfig {
+        nodejs: yaml_scalar(yaml, "nodejs_version"),
+        fqdns: yaml_list(yaml, "additional_fqdns"),
+        env: yaml_list(yaml, "web_environment"),
+        ..Default::default()
+    }
+}
+
+/// KEY=value, with a key DDEV and shells accept and no commas or line
+/// breaks in the value (DDEV's flag uses commas between variables).
+pub fn valid_env(entry: &str) -> bool {
+    let Some((k, v)) = entry.split_once('=') else {
+        return false;
+    };
+    let mut chars = k.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !v.contains([',', '\n', '\r'])
+}
+
+/// Check a change. Returns a plain-English problem, if any.
+pub fn check_change(c: &SiteConfig) -> Option<String> {
+    if !c.php.is_empty() && !PHP_VERSIONS.contains(&c.php.as_str()) {
+        return Some("Pick a PHP version from the list.".into());
+    }
+    if !c.webserver.is_empty() && !WEBSERVERS.contains(&c.webserver.as_str()) {
+        return Some("Pick a web server from the list.".into());
+    }
+    if !c.nodejs.is_empty() && !NODE_VERSIONS.contains(&c.nodejs.as_str()) {
+        return Some("Pick a Node.js version from the list.".into());
+    }
+    if let Some(bad) = c
+        .fqdns
+        .iter()
+        .find(|h| !crate::hosts::valid_host(h) || !h.contains('.'))
+    {
+        return Some(format!(
+            "\"{bad}\" isn't a full site address, like shop.local."
+        ));
+    }
+    if let Some(bad) = c.env.iter().find(|e| !valid_env(e)) {
+        return Some(format!(
+            "\"{bad}\" should look like NAME=value (letters, numbers and _ in the name, no commas in the value)."
+        ));
+    }
+    None
+}
+
+/// The config.yaml keys a change touches, for the override check.
+pub fn changed_keys(now: &SiteConfig, next: &SiteConfig) -> Vec<&'static str> {
+    let mut keys = Vec::new();
+    if !next.php.is_empty() && next.php != now.php {
+        keys.push("php_version");
+    }
+    if !next.webserver.is_empty() && next.webserver != now.webserver {
+        keys.push("webserver_type");
+    }
+    if next.nodejs != now.nodejs && !next.nodejs.is_empty() {
+        keys.push("nodejs_version");
+    }
+    if next.fqdns != now.fqdns {
+        keys.push("additional_fqdns");
+    }
+    if next.env != now.env {
+        keys.push("web_environment");
+    }
+    keys
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -167,14 +303,23 @@ pub fn importable(file: &str) -> bool {
     .any(|ext| f.ends_with(ext))
 }
 
-/// Change PHP version and web server, then restart if the site is running.
-pub fn config_steps(dir: &Path, php: &str, webserver: &str, running: bool) -> Vec<Step> {
-    let mut steps = vec![Step::new(&[
-        "config",
-        &format!("--php-version={php}"),
-        &format!("--webserver-type={webserver}"),
-    ])
-    .in_dir(dir)];
+/// One `ddev config` with only what changed, then a restart if running.
+pub fn config_steps(dir: &Path, now: &SiteConfig, next: &SiteConfig, running: bool) -> Vec<Step> {
+    let mut args = vec!["config".to_string()];
+    for key in changed_keys(now, next) {
+        args.push(match key {
+            "php_version" => format!("--php-version={}", next.php),
+            "webserver_type" => format!("--webserver-type={}", next.webserver),
+            "nodejs_version" => format!("--nodejs-version={}", next.nodejs),
+            "additional_fqdns" => format!("--additional-fqdns={}", next.fqdns.join(",")),
+            _ => format!("--web-environment={}", next.env.join(",")),
+        });
+    }
+    if args.len() == 1 {
+        return Vec::new();
+    }
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut steps = vec![Step::new(&refs).in_dir(dir)];
     if running {
         steps.push(Step::new(&["restart"]).in_dir(dir));
     }
@@ -259,6 +404,26 @@ mod tests {
     }
 
     #[test]
+    fn reads_and_checks_site_config() {
+        let yaml = "name: blog\nnodejs_version: \"22\"\nadditional_fqdns:\n  - shop.local\n  - \"blog.test\"\nweb_environment: [APP_ENV=local, DEBUG=1]\n";
+        let c = read_config(yaml);
+        assert_eq!(c.nodejs, "22");
+        assert_eq!(c.fqdns, vec!["shop.local", "blog.test"]);
+        assert_eq!(c.env, vec!["APP_ENV=local", "DEBUG=1"]);
+        assert!(read_config("name: x\n").fqdns.is_empty());
+        assert!(valid_env("APP_ENV=local"));
+        assert!(!valid_env("1X=a"));
+        assert!(!valid_env("A=b,c"));
+        assert!(!valid_env("noequals"));
+        let bad = SiteConfig {
+            fqdns: vec!["shop".into()],
+            ..Default::default()
+        };
+        assert!(check_change(&bad).is_some());
+        assert!(check_change(&c).is_none());
+    }
+
+    #[test]
     fn plans() {
         let d = Path::new("/s/blog");
         assert_eq!(
@@ -281,13 +446,26 @@ mod tests {
             args(&import_steps(d, "/tmp/x.sql", None)),
             vec!["start -y", "import-db --file=/tmp/x.sql"]
         );
+        let now = SiteConfig {
+            php: "8.2".into(),
+            webserver: "nginx-fpm".into(),
+            ..Default::default()
+        };
+        let next = SiteConfig {
+            php: "8.3".into(),
+            webserver: "nginx-fpm".into(),
+            fqdns: vec!["shop.local".into(), "blog.test".into()],
+            env: vec!["APP_ENV=local".into()],
+            ..Default::default()
+        };
         assert_eq!(
-            args(&config_steps(d, "8.3", "nginx-fpm", true)),
+            args(&config_steps(d, &now, &next, true)),
             vec![
-                "config --php-version=8.3 --webserver-type=nginx-fpm",
+                "config --php-version=8.3 --additional-fqdns=shop.local,blog.test --web-environment=APP_ENV=local",
                 "restart"
             ]
         );
+        assert!(config_steps(d, &now, &now, true).is_empty());
         assert!(importable("dump.SQL.gz"));
         assert!(!importable("photo.png"));
     }

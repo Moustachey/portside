@@ -35,13 +35,15 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Report a problem from Settings (opens a GitHub issue with your version filled in)
 - [x] Snapshots with names and notes: take, restore (saving the current database first), delete
 - [x] Database: connection details, export to a file, import from a file (with a snapshot first)
-- [x] Change a site's PHP version and web server without editing files
+- [x] Site settings without editing files: PHP, web server, Node.js, extra addresses and environment variables
+- [x] Setup asks a few optional preferences (or skip to keep the defaults), then a short tour
+- [x] Starters from Packs can offer choices (such as which version to install) and your own admin login
 - [x] Command palette (Cmd+K on macOS, Ctrl+K elsewhere) and keyboard shortcuts
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next
 
-- More site settings without editing files (database version, domains, environment variables)
+- More site settings without editing files (database version, add-on services)
 - Git and environments (local, staging, live) with safe deploys
 - More platform Packs (starters, admin links and tools for popular frameworks and CMSs)
 

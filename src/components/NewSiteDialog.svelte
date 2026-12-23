@@ -19,6 +19,12 @@
   let kind = $state<SiteTemplate>("php");
   let starters = $state<StarterInfo[]>([]);
   let parent = $state("");
+  // Starter choices (from its Pack) and an optional login of the person's own.
+  let chosen = $state<Record<string, string>>({});
+  let ownLogin = $state(false);
+  let adminUser = $state("admin");
+  let adminEmail = $state("");
+  let adminPassword = $state("");
   let domain = $state("ddev.site");
   const cleanDomain = $derived(domain.trim().toLowerCase().replace(/^\.+/, ""));
   const domainOk = $derived(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(cleanDomain));
@@ -32,6 +38,9 @@
     { id: "static", label: "Static HTML", hint: "Plain HTML, CSS and JavaScript files." },
     ...starters.map((st) => ({ id: st.key, label: st.label, hint: st.description, starter: st })),
   ]);
+
+  const selected = $derived(kinds.find((k) => k.id === kind));
+  const starter = $derived(selected?.starter && selected.starter.available ? selected.starter : undefined);
 
   /** Turn whatever is typed into a valid web-address name. */
   function slug(text: string) {
@@ -91,12 +100,16 @@
     error = null;
     try {
       const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
-      const created = await api.createSite(finalName, kind, parent || null, siteDomain);
+      const options: Record<string, string> = {};
+      for (const o of starter?.options ?? []) options[o.id] = chosen[o.id] ?? o.default;
+      const admin = starter?.login && ownLogin ? { user: adminUser.trim(), email: adminEmail.trim(), password: adminPassword } : null;
+      const created = await api.createSite(finalName, kind, parent || null, siteDomain, options, admin);
       const siteName = finalName;
       const siteKind = kind;
+      const email = admin?.email || null;
       jobs.add(created.job, `Creating ${siteName}`, {
         project: siteName,
-        retry: () => api.resumeSite(siteName, siteKind, created.folder, siteDomain),
+        retry: () => api.resumeSite(siteName, siteKind, created.folder, siteDomain, options, email),
       });
       onCreated(siteName, created.login);
       dialog.close();
@@ -149,6 +162,34 @@
         {@render kindOption(k)}
       {/each}
     </fieldset>
+
+    {#if starter}
+      {#each starter.options as o (o.id)}
+        <label class="field">
+          <span>{o.label}</span>
+          <select value={chosen[o.id] ?? o.default} onchange={(e) => (chosen[o.id] = e.currentTarget.value)}>
+            {#each o.choices as c (c)}<option value={c}>{c === "latest" ? "Latest" : c}</option>{/each}
+          </select>
+          {#if o.hint}<span class="hint muted">{o.hint}</span>{/if}
+        </label>
+      {/each}
+      {#if starter.login}
+        <label class="check">
+          <input type="checkbox" bind:checked={ownLogin} />
+          <span>Choose my own admin login <span class="hint muted">Otherwise Portside makes one and remembers it.</span></span>
+        </label>
+        {#if ownLogin}
+          <div class="login">
+            <label class="field"><span>User name</span><input bind:value={adminUser} autocomplete="off" spellcheck="false" /></label>
+            <label class="field"><span>Email</span><input bind:value={adminEmail} placeholder="admin@example.test" autocomplete="off" spellcheck="false" /></label>
+            <label class="field wide">
+              <span>Password</span>
+              <input bind:value={adminPassword} placeholder="Leave empty for a strong one" autocomplete="new-password" spellcheck="false" />
+            </label>
+          </div>
+        {/if}
+      {/if}
+    {/if}
 
     <div class="field">
       <span>Folder</span>
@@ -210,6 +251,30 @@
     display: flex;
     flex-direction: column;
     gap: var(--ps-space-1);
+  }
+  .login {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 var(--ps-space-3);
+  }
+  .login .wide {
+    grid-column: 1 / -1;
+  }
+  .check {
+    display: flex;
+    gap: var(--ps-space-2);
+    align-items: flex-start;
+  }
+  .check .hint {
+    display: block;
+  }
+  select {
+    font: inherit;
+    padding: 7px 10px;
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-surface);
+    color: var(--ps-text);
   }
   .address {
     display: flex;

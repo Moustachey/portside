@@ -13,6 +13,7 @@
   import Setup from "./views/Setup.svelte";
   import SettingsView from "./views/Settings.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
+  import Tour from "./components/Tour.svelte";
   import type { Command } from "./lib/palette";
   import { copyText } from "./lib/clipboard";
 
@@ -286,7 +287,7 @@
     <ul>
       {#each nav as item (item.id)}
         <li>
-          <button class={["nav-item", { active: view === item.id }]} aria-current={view === item.id ? "page" : undefined} onclick={() => (view = item.id)}>
+          <button data-tour="nav-{item.id}" class={["nav-item", { active: view === item.id }]} aria-current={view === item.id ? "page" : undefined} onclick={() => (view = item.id)}>
             {item.label}
             {#if item.id === "health" && problemCount > 0}
               <span class="badge" aria-label="{problemCount} {problemCount === 1 ? 'problem' : 'problems'}">{problemCount}</span>
@@ -295,7 +296,7 @@
         </li>
       {/each}
     </ul>
-    <button class="search" onclick={() => (paletteOpen = true)} title="Find a site or an action">
+    <button class="search" data-tour="search" onclick={() => (paletteOpen = true)} title="Find a site or an action">
       <span>Search</span><kbd>{modKey}K</kbd>
     </button>
     {#if update}
@@ -333,6 +334,20 @@
   </main>
 
 </div>
+{/if}
+
+{#if settings?.onboarded && !settings.tourDone && view === "sites" && !startCreating}
+  <Tour
+    {modKey}
+    onDone={async () => {
+      if (!settings) return;
+      try {
+        onSettingsChange(await api.updateSettings({ ...settings, tourDone: true }));
+      } catch {
+        if (settings) settings.tourDone = true;
+      }
+    }}
+  />
 {/if}
 
 {#if paletteOpen}

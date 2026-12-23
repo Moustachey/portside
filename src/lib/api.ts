@@ -16,6 +16,8 @@ export interface Settings {
   prereleaseUpdates: boolean;
   sandboxDdev: boolean | null;
   onboarded: boolean;
+  /** The short tour after setup has been seen or skipped. */
+  tourDone: boolean;
   sitesFolder: string | null;
   enabledPacks: string[];
   /** Windows: Portside's built-in engine is in use. */
@@ -72,6 +74,17 @@ export interface SiteDetails {
   dbUser: string;
   dbPassword: string;
   dbName: string;
+}
+
+export interface SiteConfig {
+  php: string;
+  webserver: string;
+  /** Empty: DDEV's default. */
+  nodejs: string;
+  /** Extra full addresses, e.g. shop.local. */
+  fqdns: string[];
+  /** KEY=value entries. */
+  env: string[];
 }
 
 export interface Snapshot {
@@ -260,6 +273,31 @@ export interface StarterInfo {
   packId: string;
   packName: string;
   available: boolean;
+  /** Makes an admin login; the person may choose their own. */
+  login: boolean;
+  options: StarterOption[];
+}
+
+export interface StarterOption {
+  id: string;
+  label: string;
+  hint: string;
+  choices: string[];
+  default: string;
+}
+
+export interface AdminChoice {
+  user: string;
+  email: string;
+  password: string;
+}
+
+export interface PackSetting {
+  id: string;
+  label: string;
+  hint: string;
+  choices: string[];
+  current: string;
 }
 
 export interface SiteLogin {
@@ -283,10 +321,25 @@ export const api = {
   engineStatus: () => invoke<EngineStatus>("engine_status"),
   engineRecommendation: (usage: Usage) => invoke<Recommendation>("engine_recommendation", { usage }),
   sitesFolder: () => invoke<string>("sites_folder"),
-  createSite: (name: string, template: SiteTemplate, parent: string | null, domain: string | null) =>
-    invoke<SiteCreated>("create_site", { name, template, parent, domain }),
-  resumeSite: (name: string, template: SiteTemplate, folder: string, domain: string | null = null) =>
-    invoke<JobStarted>("resume_site", { name, template, folder, domain }),
+  createSite: (
+    name: string,
+    template: SiteTemplate,
+    parent: string | null,
+    domain: string | null,
+    options: Record<string, string> = {},
+    admin: AdminChoice | null = null,
+  ) => invoke<SiteCreated>("create_site", { name, template, parent, domain, options, admin }),
+  resumeSite: (
+    name: string,
+    template: SiteTemplate,
+    folder: string,
+    domain: string | null = null,
+    options: Record<string, string> = {},
+    email: string | null = null,
+  ) => invoke<JobStarted>("resume_site", { name, template, folder, domain, options, email }),
+  packSiteSettings: (name: string) => invoke<PackSetting[]>("pack_site_settings", { name }),
+  applyPackSetting: (name: string, id: string, value: string) =>
+    invoke<JobStarted>("apply_pack_setting", { name, id, value }),
   listStarters: () => invoke<StarterInfo[]>("list_starters"),
   adminLinks: () => invoke<Record<string, string>>("admin_links"),
   addExistingSite: (folder: string) => invoke<JobStarted>("add_existing_site", { folder }),
@@ -308,9 +361,10 @@ export const api = {
   exportDatabase: (name: string, file: string) => invoke<JobStarted>("export_database", { name, file }),
   importDatabase: (name: string, file: string, saveFirst: boolean) =>
     invoke<JobStarted>("import_database", { name, file, saveFirst }),
-  siteConfigChoices: () => invoke<{ phpVersions: string[]; webservers: string[] }>("site_config_choices"),
-  setSiteConfig: (name: string, php: string, webserver: string) =>
-    invoke<JobStarted>("set_site_config", { name, php, webserver }),
+  siteConfigChoices: () =>
+    invoke<{ phpVersions: string[]; webservers: string[]; nodeVersions: string[] }>("site_config_choices"),
+  siteConfig: (name: string) => invoke<SiteConfig>("site_config", { name }),
+  setSiteConfig: (name: string, config: SiteConfig) => invoke<JobStarted>("set_site_config", { name, config }),
   siteDetails: (name: string) => invoke<SiteDetails>("site_details", { name }),
   setSiteBrowser: (name: string, browser: string | null) => invoke<Settings>("set_site_browser", { name, browser }),
   openInEditor: (name: string) => invoke<void>("open_in_editor", { name }),

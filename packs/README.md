@@ -36,6 +36,7 @@ Each Pack is a folder with a `pack.json` at its root:
 | `starters` | Optional. One-click starter sites for the New site dialog (see below). Needs the `run-ddev` permission. |
 | `adminLinks` | Optional. Admin area path per DDEV project type, for the site card's Admin button, e.g. `{ "craftcms": "/admin" }`. |
 | `adminLogin` | Optional. One-click admin login per DDEV project type (see below). |
+| `siteSettings` | Optional. Settings for existing sites per DDEV project type, shown in Site settings (see below). |
 
 ### Starters
 
@@ -61,6 +62,25 @@ The core app only knows PHP and static HTML sites. Every other kind of site come
 - Placeholders: `{name}` (site name), and with `"login": true`, `{user}` and `{password}` (Portside makes and
   remembers an admin login, and hides the password in "Copy as DDEV command").
 - `doneWhen` is a path inside the site folder that exists once the step has finished. Try again skips those steps.
+
+### Starter options and login
+
+A starter can offer choices in the New site dialog, used in its steps as `{option:<id>}`:
+
+```json
+"options": [
+  { "id": "version", "label": "Version", "hint": "Latest is recommended.", "choices": ["latest", "2.1", "2.0"], "default": "latest" }
+]
+```
+
+Choices may only use letters, digits, dots and dashes. Starters with `"login": true` can also use `{email}`; the person
+may choose their own user name, email and password, otherwise Portside makes a login and remembers it.
+
+### Site settings
+
+`siteSettings` adds a choice to Site settings for sites of a project type. `read` prints the current value, `apply`
+changes it with `{value}` filled in, and the optional `applyLatest` runs when the person picks `latest`. Commands
+follow the same rules as admin login commands, and Portside starts the site first.
 
 ### One-click admin login
 
