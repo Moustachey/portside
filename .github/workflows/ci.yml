@@ -20,8 +20,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [ubuntu-22.04, macos-latest, windows-latest]
+        # macOS runs in ci-macos.yml: GitHub's macOS runners are often too
+        # busy to pick up a job, which failed runs here for no code reason.
+        platform: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 

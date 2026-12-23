@@ -1,0 +1,88 @@
+name: CI (macOS)
+
+# GitHub's macOS runners are often too busy to pick up a job, so macOS
+# checks run once a week and on demand (Actions > CI (macOS) > Run workflow),
+# not on every push. Release builds still build and sign for macOS.
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # CI builds from scratch each time: incremental files only cost time.
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Intel, like the main macOS test machine; GitHub's Apple silicon
+        # runners are the busiest.
+        platform: [macos-15-intel]
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+
+      - name: Rust formatting
+        if: runner.os == 'Linux'
+        working-directory: src-tauri
+        run: cargo fmt --check
+
+      # On failure, the important lines are also shown as annotations on the
+      # run's page, which anyone can read without signing in.
+      - name: Clippy
+        working-directory: src-tauri
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          set -o pipefail
+          cargo clippy --all-targets -- -D warnings 2>&1 | tee ../clippy.log || {
+            bash ../scripts/dev/ci-annotate.sh clippy ../clippy.log
+            exit 1
+          }
+
+      - name: Tests
+        working-directory: src-tauri
+        shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+          RUST_BACKTRACE: "1"
+        run: |
+          set -o pipefail
+          cargo test --no-fail-fast 2>&1 | tee ../test.log || {
+            bash ../scripts/dev/ci-annotate.sh "cargo test" ../test.log
+            exit 1
+          }
