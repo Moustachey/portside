@@ -104,6 +104,13 @@ remove "$HOME/Library/HTTPStorages/$ID.binarycookies"
 remove "$HOME/Library/Preferences/$ID.plist"
 remove "$HOME/Library/Saved Application State/$ID.savedState"
 
+# Admin logins Portside saved in the login keychain.
+while security find-generic-password -s "$ID" >/dev/null 2>&1; do
+  say "  remove an admin login from the keychain ($ID)"
+  [ "$DRY" = 1 ] && break
+  security delete-generic-password -s "$ID" >/dev/null 2>&1 || break
+done
+
 say ""
-say "Done. Not touched: ~/.ddev and your own DDEV projects, OrbStack, Docker images, HTTPS certificates."
+say "Done. Not touched: ~/.ddev and your own DDEV projects, OrbStack, Docker images, the HTTPS certificate authority (mkcert) in the System keychain."
 say "Sites made with the sandbox switched off live in your normal DDEV list; remove those with: ddev delete <name>"

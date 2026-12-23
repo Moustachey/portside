@@ -778,6 +778,13 @@ pub fn frontend_log(message: String) {
     log::warn!("window: {short}");
 }
 
+/// Settings: stop using the built-in engine (Windows), optionally removing
+/// its Linux system with the sites inside it.
+#[tauri::command]
+pub async fn builtin_engine_off(app: AppHandle, remove: bool) -> AppResult<String> {
+    crate::wsl::turn_off(&app, remove).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::sandbox_args;

@@ -575,14 +575,10 @@ async fn check_https() -> Check {
             "https",
             title,
             Level::Warning,
-            "HTTPS isn't set up yet, so browsers will show a security warning for your sites. Portside will set this up for you in a coming update.",
+            "HTTPS isn't set up yet, so browsers will show a security warning for your sites. Install DDEV from Health first: it brings what HTTPS needs.",
         );
     };
-    let caroot = match process::capture(&mkcert, &["-CAROOT"]).await {
-        Ok(out) if out.success => PathBuf::from(out.stdout.trim()),
-        _ => return skipped("https", title),
-    };
-    if caroot.join("rootCA.pem").exists() {
+    if crate::https::trusted(&mkcert).await {
         return Check::new(
             "https",
             title,
@@ -590,17 +586,12 @@ async fn check_https() -> Check {
             "Your sites use trusted HTTPS certificates.",
         );
     }
-    let check = Check::new(
-        "https",
-        title,
-        Level::Warning,
-        "HTTPS isn't trusted yet, so browsers will show a security warning for your sites.",
-    );
-    if cfg!(windows) {
-        check.with_fix(FixId::TrustHttps, "Trust HTTPS")
+    let detail = if cfg!(windows) {
+        "HTTPS isn't trusted yet, so browsers will show a security warning for your sites. Windows asks you to confirm."
     } else {
-        check
-    }
+        "HTTPS isn't trusted yet, so browsers will show a security warning for your sites. Your computer asks for your password once."
+    };
+    Check::new("https", title, Level::Warning, detail).with_fix(FixId::TrustHttps, "Trust HTTPS")
 }
 
 // ---------------------------------------------------------------- fixes
@@ -731,16 +722,7 @@ async fn apply_inner(
                 Err(AppError::Fix(first_line(&out.stderr)))
             }
         }
-        FixId::TrustHttps => {
-            let mkcert = paths::find_executable("mkcert")
-                .ok_or_else(|| AppError::Fix("mkcert isn't installed.".into()))?;
-            let out = process::capture(&mkcert, &["-install"]).await?;
-            if out.success {
-                Ok("HTTPS is now trusted. Restart your browser to see the change.".into())
-            } else {
-                Err(AppError::Fix(first_line(&out.stderr)))
-            }
-        }
+        FixId::TrustHttps => crate::https::trust().await,
         FixId::Retry | FixId::OpenHealth => Err(AppError::Fix(
             "This fix is handled by the app window.".into(),
         )),

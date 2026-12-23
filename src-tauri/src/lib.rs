@@ -6,6 +6,7 @@ mod devmode;
 mod doctor;
 mod engine;
 mod error;
+mod https;
 mod installer;
 mod logs;
 mod packs;
@@ -87,6 +88,10 @@ pub fn run() {
                     "release"
                 }
             );
+            // Admin logins saved by older versions move into the keychain.
+            if let Ok(dir) = handle.path().app_data_dir() {
+                sites::Logins::new(&dir).migrate();
+            }
             if devmode::sandbox_wanted(settings.sandbox_ddev) {
                 if let Ok(dir) = handle.path().app_data_dir() {
                     let home = dir.join("ddev-sandbox");
@@ -147,6 +152,7 @@ pub fn run() {
             commands::scan_folder,
             commands::register_sites,
             commands::sync_watched_folders,
+            commands::builtin_engine_off,
             commands::created_sites,
             commands::unlist_site,
             commands::diagnostics,

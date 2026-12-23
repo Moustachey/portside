@@ -85,6 +85,25 @@ pub async fn capture(program: &Path, args: &[&str]) -> std::io::Result<Captured>
     })
 }
 
+/// Like `capture`, with extra environment variables.
+pub async fn capture_env(
+    program: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> std::io::Result<Captured> {
+    let mut cmd = command(program);
+    cmd.args(args);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().await?;
+    Ok(Captured {
+        success: out.status.success(),
+        stdout: decode(&out.stdout),
+        stderr: decode(&out.stderr),
+    })
+}
+
 /// Command output as text. Some Windows tools (notably `wsl.exe`) write
 /// UTF-16, which would otherwise come out with a NUL after every letter.
 pub fn decode(bytes: &[u8]) -> String {

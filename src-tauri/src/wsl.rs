@@ -487,6 +487,9 @@ pub async fn install(app: &AppHandle) -> AppResult<String> {
 /// distro was set up with, run it again (it only adds and updates), then
 /// start Docker.
 pub async fn ensure_current(app: AppHandle) {
+    // Also moves the suggested sites folder inside the Linux system for
+    // engines set up before that existed.
+    let _ = remember(&app);
     let stored = wsl_quick(
         &[
             "-d",
@@ -540,6 +543,60 @@ pub async fn ensure_current(app: AppHandle) {
     start_keepalive();
 }
 
+/// Stop using the built-in engine: Docker stops and DDEV goes back to the
+/// computer's own. With `remove`, Portside's Linux system is deleted too,
+/// with the sites and databases inside it (sites in Windows folders stay).
+pub async fn turn_off(app: &AppHandle, remove: bool) -> AppResult<String> {
+    set_active(false);
+    if let Ok(mut guard) = KEEPALIVE.lock() {
+        if let Some(mut child) = guard.take() {
+            let _ = child.start_kill();
+        }
+    }
+    let _ = wsl_quick(&["--terminate", DISTRO], 30).await;
+    if remove {
+        let out = wsl_quick(&["--unregister", DISTRO], 120).await;
+        if !out.as_ref().is_some_and(|o| o.success) {
+            log::warn!(
+                "built-in engine: unregister failed: {:?}",
+                out.map(|o| o.stderr)
+            );
+            return Err(AppError::Fix(
+                "Portside couldn't remove its Linux system. Restart Windows and try again.".into(),
+            ));
+        }
+        if let Ok(dir) = app.path().app_local_data_dir() {
+            let _ = std::fs::remove_dir_all(dir.join("wsl"));
+        }
+    }
+    let state = app.state::<crate::settings::SettingsState>();
+    let updated = {
+        let mut s = state
+            .0
+            .lock()
+            .map_err(|_| AppError::Fix("Settings are busy.".into()))?;
+        s.builtin_engine = false;
+        s.clone()
+    };
+    crate::settings::save(app, &updated)?;
+    log::info!("built-in engine turned off (removed: {remove})");
+    Ok(if remove {
+        "The built-in engine and its Linux system were removed.".into()
+    } else {
+        "The built-in engine is off. Turn it on again from Health.".into()
+    })
+}
+
+/// `%USERPROFILE%\Sites`, the sites folder Portside suggests without the
+/// built-in engine.
+fn is_default_windows_sites(folder: &str) -> bool {
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    !home.is_empty()
+        && folder
+            .trim_end_matches(['\\', '/'])
+            .eq_ignore_ascii_case(&format!("{home}\\Sites"))
+}
+
 /// Save that the built-in engine is in use.
 fn remember(app: &AppHandle) -> AppResult<()> {
     let state = app.state::<crate::settings::SettingsState>();
@@ -549,6 +606,14 @@ fn remember(app: &AppHandle) -> AppResult<()> {
             .lock()
             .map_err(|_| AppError::Fix("Settings are busy.".into()))?;
         s.builtin_engine = true;
+        // New sites now go inside Portside's Linux system (much faster),
+        // unless the person picked a folder of their own.
+        if s.sites_folder
+            .as_deref()
+            .is_some_and(is_default_windows_sites)
+        {
+            s.sites_folder = None;
+        }
         s.clone()
     };
     crate::settings::save(app, &updated)

@@ -235,6 +235,48 @@ pub struct Logins {
     path: PathBuf,
 }
 
+/// What `site-logins.json` keeps per site. With `keychain`, the password
+/// itself is in the system keychain, not in the file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredLogin {
+    user: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    keychain: bool,
+}
+
+/// The system keychain, where there is one Portside can use.
+mod keychain {
+    #[cfg(any(target_os = "macos", windows))]
+    const SERVICE: &str = "app.getportside.portside";
+
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn set(site: &str, password: &str) -> Result<(), String> {
+        keyring::Entry::new(SERVICE, site)
+            .and_then(|e| e.set_password(password))
+            .map_err(|e| e.to_string())
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn get(site: &str) -> Option<String> {
+        keyring::Entry::new(SERVICE, site)
+            .and_then(|e| e.get_password())
+            .ok()
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    pub fn set(_site: &str, _password: &str) -> Result<(), String> {
+        Err("no system keychain on this platform".into())
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    pub fn get(_site: &str) -> Option<String> {
+        None
+    }
+}
+
 impl Logins {
     pub fn new(data_dir: &Path) -> Self {
         Self {
@@ -242,7 +284,7 @@ impl Logins {
         }
     }
 
-    fn read(&self) -> BTreeMap<String, SiteLogin> {
+    fn read(&self) -> BTreeMap<String, StoredLogin> {
         std::fs::read_to_string(&self.path)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
@@ -250,12 +292,40 @@ impl Logins {
     }
 
     pub fn get(&self, site: &str) -> Option<SiteLogin> {
-        self.read().remove(site)
+        let stored = self.read().remove(site)?;
+        let password = if stored.keychain {
+            keychain::get(site)?
+        } else {
+            stored.password
+        };
+        Some(SiteLogin {
+            user: stored.user,
+            password,
+        })
     }
 
     pub fn save(&self, site: &str, login: &SiteLogin) -> AppResult<()> {
         let mut all = self.read();
-        all.insert(site.to_string(), login.clone());
+        let stored = match keychain::set(site, &login.password) {
+            Ok(()) => StoredLogin {
+                user: login.user.clone(),
+                password: String::new(),
+                keychain: true,
+            },
+            Err(e) => {
+                if cfg!(any(target_os = "macos", windows)) {
+                    log::warn!(
+                        "keychain unavailable, keeping the login in Portside's data folder: {e}"
+                    );
+                }
+                StoredLogin {
+                    user: login.user.clone(),
+                    password: login.password.clone(),
+                    keychain: false,
+                }
+            }
+        };
+        all.insert(site.to_string(), stored);
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -268,6 +338,25 @@ impl Logins {
         }
         std::fs::rename(&tmp, &self.path)?;
         Ok(())
+    }
+
+    /// Move passwords saved in the file by older versions into the keychain.
+    pub fn migrate(&self) {
+        let all = self.read();
+        for (site, stored) in &all {
+            if !stored.keychain
+                && !stored.password.is_empty()
+                && keychain::set(site, &stored.password).is_ok()
+            {
+                let login = SiteLogin {
+                    user: stored.user.clone(),
+                    password: stored.password.clone(),
+                };
+                if self.save(site, &login).is_ok() {
+                    log::info!("moved the admin login for {site} into the system keychain");
+                }
+            }
+        }
     }
 }
 

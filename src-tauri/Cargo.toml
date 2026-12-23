@@ -35,6 +35,14 @@ tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tauri-plugin-log = "2"
 
+# Admin logins go in the system keychain (macOS Keychain, Windows Credential
+# Manager). Linux keeps them in a file only this user can read.
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6", features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6", features = ["windows-native"] }
+
 [profile.release]
 # Small, fast binaries (performance budget: installer <= 20 MB).
 codegen-units = 1

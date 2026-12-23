@@ -211,6 +211,7 @@ export const api = {
   scanFolder: (folder: string) => invoke<ScanResult>("scan_folder", { folder }),
   registerSites: (sites: FoundSite[]) =>
     invoke<{ added: string[]; skipped: [string, string][] }>("register_sites", { sites }),
+  builtinEngineOff: (remove: boolean) => invoke<string>("builtin_engine_off", { remove }),
   syncWatchedFolders: () => invoke<{ added: string[]; removed: string[] }>("sync_watched_folders"),
   runDoctor: () => invoke<Check[]>("run_doctor"),
   applyFix: (fix: FixId) => invoke<string>("apply_fix", { fix }),

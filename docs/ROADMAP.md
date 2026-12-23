@@ -18,14 +18,15 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Install or repair DDEV for you (official release, checksum-verified, no password or terminal)
 - [x] First-run setup: essentials (DDEV, container engine, HTTPS), sites folder and platforms, every step skippable
 - [x] Linux: install Docker Engine for you with the system's own packages (no VM, the lightest option)
-- [ ] Built-in engine on Windows: Docker Engine inside a Portside-managed WSL2 system (no Docker Desktop)
+- [x] Built-in engine on Windows: Docker Engine inside a Portside-managed WSL2 system (no Docker Desktop), with a switch to turn it off or remove it
 - [ ] Built-in engine on macOS: Lima, free and open source (OrbStack stays recommended for personal use)
-- [ ] Trust HTTPS on macOS and Linux without a terminal
+- [x] Trust HTTPS on macOS and Linux without a terminal (the system's own password window)
 - [x] Live site logs (web server, PHP and database) with search
 - [ ] Built-in mail inbox (Mailpit)
 - [x] Remove a site, with a database backup first (files are always kept)
 - [ ] Rename sites
-- [ ] Remember admin logins in the system keychain, with one-click admin login
+- [x] Remember admin logins in the system keychain (macOS, Windows)
+- [ ] One-click admin login
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next

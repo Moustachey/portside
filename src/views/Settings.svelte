@@ -75,6 +75,22 @@
       message = { kind: "error", text: errorMessage(e) };
     }
   }
+
+  let engineBusy = $state(false);
+  let engineMsg = $state<string | null>(null);
+  let confirmRemove = $state(false);
+  async function engineOff(remove: boolean) {
+    engineBusy = true;
+    try {
+      engineMsg = await api.builtinEngineOff(remove);
+      onChange(await api.getSettings());
+    } catch (e) {
+      engineMsg = errorMessage(e);
+    } finally {
+      engineBusy = false;
+      confirmRemove = false;
+    }
+  }
 </script>
 
 <div class="view">
@@ -141,6 +157,31 @@
   </section>
 
   <PacksSection onToggled={onPacksChanged} />
+
+  {#if settings.builtinEngine}
+    <section class="card pad">
+      <h2>Built-in engine</h2>
+      <p class="muted">Docker runs inside Portside's own Linux system on this computer.</p>
+      {#if engineMsg}<p role="status">{engineMsg}</p>{/if}
+      {#if confirmRemove}
+        <p class="note">
+          Removing it deletes Portside's Linux system, <strong>including the sites and databases inside it</strong>.
+          Sites in your Windows folders are kept. This can't be undone.
+        </p>
+        <p class="row">
+          <button class="btn" onclick={() => (confirmRemove = false)} disabled={engineBusy}>Cancel</button>
+          <button class="btn btn-danger" onclick={() => engineOff(true)} disabled={engineBusy}>
+            {engineBusy ? "Removing…" : "Remove it and its sites"}
+          </button>
+        </p>
+      {:else}
+        <p class="row">
+          <button class="btn" onclick={() => engineOff(false)} disabled={engineBusy}>Turn off</button>
+          <button class="btn" onclick={() => (confirmRemove = true)} disabled={engineBusy}>Remove…</button>
+        </p>
+      {/if}
+    </section>
+  {/if}
 
   <section class="card pad">
     <h2>Folders kept in sync</h2>
@@ -294,5 +335,10 @@
   }
   .watched .mono {
     overflow-wrap: anywhere;
+  }
+  .note {
+    padding: var(--ps-space-2) var(--ps-space-3);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-warning-bg);
   }
 </style>
