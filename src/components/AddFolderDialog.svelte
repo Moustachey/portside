@@ -21,6 +21,9 @@
   } = $props();
 
   let dialog: HTMLDialogElement;
+  let primary = $state<HTMLButtonElement>();
+  // Keep this folder in sync: new sites appear by themselves, removed ones go.
+  let watch = $state(true);
   let chosen = $state<Record<string, boolean>>({});
   let busy = $state(false);
   let confirmNew = $state(false);
@@ -37,12 +40,15 @@
   onMount(() => {
     for (const s of scan.found) if (!s.known && !isParent(s.approot)) chosen[s.approot] = true;
     dialog.showModal();
+    // Start on the main button, not the first checkbox.
+    primary?.focus();
   });
 
   async function add() {
     busy = true;
     try {
       const r = await api.registerSites(selected);
+      if (watch) await watchFolder();
       const parts = [];
       if (r.added.length) parts.push(`Added ${r.added.length} ${r.added.length === 1 ? "site" : "sites"}.`);
       for (const [name, why] of r.skipped) parts.push(`Skipped ${name}: ${why}.`);
@@ -52,6 +58,14 @@
       onError(errorMessage(e));
     } finally {
       busy = false;
+    }
+  }
+
+  async function watchFolder() {
+    const s = await api.getSettings();
+    const same = (a: string) => a.replace(/[\\/]+$/, "").toLowerCase() === scan.folder.replace(/[\\/]+$/, "").toLowerCase();
+    if (!s.watchedFolders.some(same)) {
+      await api.updateSettings({ ...s, watchedFolders: [...s.watchedFolders, scan.folder] });
     }
   }
 
@@ -91,6 +105,13 @@
         </li>
       {/each}
     </ul>
+    <label class="check watch">
+      <input type="checkbox" bind:checked={watch} />
+      <span>
+        <strong>Keep {folderName} in sync</strong>
+        <span class="small muted">Sites you add to this folder later appear by themselves, and sites whose folder is gone leave the list. Nothing is started or deleted.</span>
+      </span>
+    </label>
     {#if sandbox}
       <p class="note small">
         Dev sandbox: these are your real sites. Starting and stopping them here is fine. Removing one only takes it off
@@ -99,8 +120,8 @@
     {/if}
     <div class="buttons">
       <button class="btn" onclick={() => dialog.close()}>Cancel</button>
-      <button class="btn btn-primary" onclick={add} disabled={busy || !selected.length}>
-        {busy ? "Adding…" : selected.length ? `Add ${selected.length} ${selected.length === 1 ? "site" : "sites"}` : "Nothing new to add"}
+      <button class="btn btn-primary" bind:this={primary} onclick={add} disabled={busy || (!selected.length && !watch)}>
+        {busy ? "Adding…" : selected.length ? `Add ${selected.length} ${selected.length === 1 ? "site" : "sites"}` : watch ? "Keep in sync" : "Nothing new to add"}
       </button>
     </div>
   {:else}
@@ -158,6 +179,9 @@
     display: flex;
     gap: var(--ps-space-2);
     align-items: flex-start;
+  }
+  .watch {
+    margin: var(--ps-space-3) 0;
   }
   .check input {
     margin-top: 3px;

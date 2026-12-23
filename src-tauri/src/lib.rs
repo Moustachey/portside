@@ -102,7 +102,8 @@ pub fn run() {
                         wsl::DISTRO
                     );
                     // tokio processes need the async runtime.
-                    tauri::async_runtime::spawn(async { wsl::start_keepalive() });
+                    let handle = handle.clone();
+                    tauri::async_runtime::spawn(wsl::ensure_current(handle));
                 }
             }
             app.manage(SettingsState(Mutex::new(settings.clone())));
@@ -145,6 +146,7 @@ pub fn run() {
             commands::cancel_job,
             commands::scan_folder,
             commands::register_sites,
+            commands::sync_watched_folders,
             commands::created_sites,
             commands::unlist_site,
             commands::diagnostics,

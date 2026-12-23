@@ -16,6 +16,10 @@ export interface Settings {
   onboarded: boolean;
   sitesFolder: string | null;
   enabledPacks: string[];
+  /** Windows: Portside's built-in engine is in use. */
+  builtinEngine: boolean;
+  /** Folders kept in sync with the site list. */
+  watchedFolders: string[];
 }
 
 export interface Project {
@@ -207,6 +211,7 @@ export const api = {
   scanFolder: (folder: string) => invoke<ScanResult>("scan_folder", { folder }),
   registerSites: (sites: FoundSite[]) =>
     invoke<{ added: string[]; skipped: [string, string][] }>("register_sites", { sites }),
+  syncWatchedFolders: () => invoke<{ added: string[]; removed: string[] }>("sync_watched_folders"),
   runDoctor: () => invoke<Check[]>("run_doctor"),
   applyFix: (fix: FixId) => invoke<string>("apply_fix", { fix }),
   listPacks: () => invoke<PackEntry[]>("list_packs"),

@@ -143,6 +143,23 @@
   <PacksSection onToggled={onPacksChanged} />
 
   <section class="card pad">
+    <h2>Folders kept in sync</h2>
+    {#if settings.watchedFolders.length}
+      <p class="muted">Sites added to these folders appear by themselves, and sites whose folder is gone leave the list. Nothing is started or deleted.</p>
+      <ul class="watched">
+        {#each settings.watchedFolders as folder (folder)}
+          <li>
+            <span class="mono">{folder}</span>
+            <button class="btn" onclick={() => update({ watchedFolders: settings.watchedFolders.filter((f) => f !== folder) })}>Stop syncing</button>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="muted">None yet. Use Add folder on the Sites page and tick "Keep in sync".</p>
+    {/if}
+  </section>
+
+  <section class="card pad">
     <h2>Setup</h2>
     <p class="muted">Go through first-run setup again: essentials, sites folder and platforms.</p>
     <p><button class="btn" onclick={() => update({ onboarded: false })}>Run setup again</button></p>
@@ -262,5 +279,20 @@
   .message.error {
     background: var(--ps-error-bg);
     color: var(--ps-error);
+  }
+  .watched {
+    list-style: none;
+    padding: 0;
+    display: grid;
+    gap: var(--ps-space-2);
+  }
+  .watched li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ps-space-3);
+  }
+  .watched .mono {
+    overflow-wrap: anywhere;
   }
 </style>

@@ -304,10 +304,15 @@ pub fn config_name(yaml: &str) -> Option<String> {
 /// DDEV's own fallback when config.yaml has no name: the folder name,
 /// lower case, with anything but letters, digits and dashes made a dash.
 pub fn name_from_folder(dir: &Path) -> String {
-    let raw = dir
+    // DDEV names a site without `name:` after its folder, as it is.
+    let base = dir
         .file_name()
-        .map(|n| n.to_string_lossy().to_lowercase())
+        .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    if crate::ddev::validate_project_name(&base).is_ok() {
+        return base;
+    }
+    let raw = base.to_lowercase();
     raw.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' {
@@ -442,6 +447,50 @@ pub fn register(list_path: &Path, sites: &[FoundSite]) -> AppResult<Registered> 
 
 /// Take a site off a DDEV `project_list.yaml` (its files, settings and
 /// database are left alone). Returns true if it was there.
+/// What syncing watched folders changed.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncResult {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+/// Keep a site list in step with watched folders: add sites found in them,
+/// and take off sites inside them whose DDEV settings are gone. Only the
+/// list changes: no site is started, changed or deleted.
+pub fn sync_folders(list_path: &Path, folders: &[PathBuf]) -> AppResult<SyncResult> {
+    let mut result = SyncResult::default();
+    let yaml = std::fs::read_to_string(list_path).unwrap_or_default();
+    let registered = parse_registered(&yaml);
+    let norm = |p: &str| p.trim_end_matches(['/', '\\']).to_lowercase();
+    for folder in folders {
+        if !folder.is_dir() || too_broad(folder) {
+            continue;
+        }
+        let found: Vec<FoundSite> = scan(folder)
+            .into_iter()
+            .filter(|f| {
+                !registered
+                    .iter()
+                    .any(|(n, r)| n == &f.name || norm(&r.replace("''", "'")) == norm(&f.approot))
+            })
+            .collect();
+        if !found.is_empty() {
+            let (added, _) = register(list_path, &found)?;
+            result.added.extend(added);
+        }
+        let inside = norm(&folder.to_string_lossy());
+        for (name, root) in &registered {
+            let root = root.replace("''", "'");
+            let gone = !Path::new(&root).join(".ddev").join("config.yaml").is_file();
+            if gone && norm(&root).starts_with(&inside) && unregister(list_path, name)? {
+                result.removed.push(name.clone());
+            }
+        }
+    }
+    Ok(result)
+}
+
 pub fn unregister(list_path: &Path, name: &str) -> AppResult<bool> {
     let yaml = std::fs::read_to_string(list_path).unwrap_or_default();
     let mut out = String::new();
@@ -714,6 +763,11 @@ mod tests {
             name_from_folder(Path::new("/s/My Site.local")),
             "my-site-local"
         );
+        // Same as DDEV: the folder name as it is, when it's a valid name.
+        assert_eq!(
+            name_from_folder(Path::new("/s/ddev-wordpress.local")),
+            "ddev-wordpress.local"
+        );
     }
 
     #[test]
@@ -752,6 +806,37 @@ mod tests {
         let reg = parse_registered(&text);
         assert_eq!(reg[1], ("blog".to_string(), "/s/it''s here".to_string()));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn sync_adds_new_and_drops_gone_sites() {
+        let root = tmp("sync");
+        let watched = root.join("Sites");
+        for (path, cfg) in [("a.local", "name: a\n"), ("Work/b", "name: b\n")] {
+            std::fs::create_dir_all(watched.join(path).join(".ddev")).unwrap();
+            std::fs::write(watched.join(path).join(".ddev/config.yaml"), cfg).unwrap();
+        }
+        let list = root.join("project_list.yaml");
+        std::fs::write(&list, "mine:\n    approot: /elsewhere/mine\n").unwrap();
+        let r = sync_folders(&list, std::slice::from_ref(&watched)).unwrap();
+        assert_eq!(r.added, vec!["a", "b"]);
+        assert!(r.removed.is_empty());
+        // Nothing new: nothing changes.
+        assert_eq!(
+            sync_folders(&list, std::slice::from_ref(&watched)).unwrap(),
+            SyncResult::default()
+        );
+        // A site's DDEV settings are gone: only it leaves the list.
+        std::fs::remove_dir_all(watched.join("Work/b/.ddev")).unwrap();
+        let r = sync_folders(&list, std::slice::from_ref(&watched)).unwrap();
+        assert_eq!(r.removed, vec!["b"]);
+        let names: Vec<String> = parse_registered(&std::fs::read_to_string(&list).unwrap())
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(names, vec!["mine", "a"], "sites outside the folder stay");
+        assert!(watched.join("Work/b").is_dir(), "files are never touched");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

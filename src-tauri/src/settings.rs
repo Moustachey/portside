@@ -57,6 +57,9 @@ pub struct Settings {
     /// Windows: use Portside's built-in engine (Docker Engine in its own
     /// WSL system) instead of a Docker app.
     pub builtin_engine: bool,
+    /// Folders kept in sync: sites found in them are added by themselves,
+    /// and sites whose folder is gone are taken off the list.
+    pub watched_folders: Vec<String>,
 }
 
 impl Default for Settings {
@@ -74,6 +77,7 @@ impl Default for Settings {
             sites_folder: None,
             enabled_packs: Vec::new(),
             builtin_engine: false,
+            watched_folders: Vec::new(),
         }
     }
 }

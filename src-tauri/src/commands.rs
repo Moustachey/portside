@@ -159,8 +159,12 @@ pub async fn list_projects(state: State<'_, SettingsState>) -> AppResult<Vec<Pro
     let mut projects = ddev::list(&bin).await?;
     // In the sandbox, DDEV still reports the developer's own *running*
     // sites (it finds them in Docker). Show only the sandbox's own.
+    // Matched by name, or by folder when DDEV names a site differently.
     if let Some(own) = crate::devmode::sandbox_projects() {
-        projects.retain(|p| own.contains(&p.name));
+        let roots = crate::devmode::sandbox_approots();
+        let norm = |p: &str| p.trim_end_matches(['/', '\\']).to_lowercase();
+        projects
+            .retain(|p| own.contains(&p.name) || roots.iter().any(|r| norm(r) == norm(&p.approot)));
     }
     Ok(projects)
 }
@@ -533,6 +537,35 @@ pub async fn register_sites(
         list.display()
     );
     Ok(RegisterResult { added, skipped })
+}
+
+/// Sync the watched folders (Settings > Sites): add new sites found in them
+/// and take off the list sites whose folder no longer holds DDEV settings.
+#[tauri::command]
+pub async fn sync_watched_folders(
+    state: State<'_, SettingsState>,
+) -> AppResult<crate::sites::SyncResult> {
+    let folders: Vec<PathBuf> = {
+        let s = state
+            .0
+            .lock()
+            .map_err(|_| AppError::Fix("Settings are busy.".into()))?;
+        s.watched_folders.iter().map(PathBuf::from).collect()
+    };
+    if folders.is_empty() {
+        return Ok(Default::default());
+    }
+    let bin = ddev_binary(&state)?;
+    let list = project_list_path(&bin).await?;
+    let result = crate::sites::sync_folders(&list, &folders)?;
+    if !result.added.is_empty() || !result.removed.is_empty() {
+        log::info!(
+            "watched folders: added {:?}, removed {:?}",
+            result.added,
+            result.removed
+        );
+    }
+    Ok(result)
 }
 
 /// Set up a plain folder (no DDEV site in it or below it) as a new site,

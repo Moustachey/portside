@@ -106,6 +106,16 @@ pub fn distro_listed(list: &str) -> bool {
         .any(|l| l.trim().trim_matches('\0').eq_ignore_ascii_case(DISTRO))
 }
 
+/// Is Portside's distro the only one in `wsl --list --quiet`?
+pub fn only_ours(list: &str) -> bool {
+    let names: Vec<&str> = list
+        .lines()
+        .map(|l| l.trim().trim_matches('\0'))
+        .filter(|l| !l.is_empty())
+        .collect();
+    !names.is_empty() && names.iter().all(|n| n.eq_ignore_ascii_case(DISTRO))
+}
+
 /// The minirootfs file and its SHA-256 from Alpine's latest-releases.yaml.
 pub fn parse_minirootfs(yaml: &str) -> Option<(String, String)> {
     let mut in_entry = false;
@@ -140,8 +150,11 @@ pub fn parse_minirootfs(yaml: &str) -> Option<(String, String)> {
 /// Root setup inside the new distro. Fixed text: nothing from outside is
 /// put into it. `$1` is the folder (as the distro sees it) holding DDEV.
 pub const PROVISION: &str = r#"set -eu
+# Everything this script prints goes to a log Portside reads if it fails.
+exec >/var/log/portside-provision.log 2>&1 </dev/null
+set -x
 apk update
-apk add --no-cache docker docker-cli-buildx docker-cli-compose bash ca-certificates
+apk add --no-cache docker docker-cli-buildx docker-cli-compose bash ca-certificates iptables ip6tables nftables
 id portside >/dev/null 2>&1 || adduser -D -s /bin/sh portside
 addgroup portside docker
 for f in ddev ddev-hostname mkcert; do
@@ -151,6 +164,17 @@ cat > /usr/local/bin/portside-engine <<'EOF'
 #!/bin/sh
 # Runs Docker while Portside is open. Started by Portside.
 mkdir -p /var/log
+# WSL usually has no IPv6 route: without this, image downloads can fail
+# with "network is unreachable" instead of using IPv4.
+sysctl -w net.ipv6.conf.all.disable_ipv6=1 net.ipv6.conf.default.disable_ipv6=1 >/dev/null 2>&1 || true
+# Name lookups for Docker: public resolvers first (WSL's own relay can drop
+# IPv4 answers, leaving only IPv6 addresses that WSL can't reach), then the
+# one WSL provides, for networks that block public DNS.
+wslns=$(grep -m1 '^nameserver' /etc/resolv.conf.wsl 2>/dev/null || true)
+[ -n "$wslns" ] || wslns=$(grep -m1 '^nameserver' /etc/resolv.conf 2>/dev/null || true)
+printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n%s\noptions single-request timeout:2 attempts:2\n' "$wslns" > /etc/resolv.conf.portside
+# Replace a link (WSL can share it between systems) with our own file.
+rm -f /etc/resolv.conf && cp /etc/resolv.conf.portside /etc/resolv.conf
 pgrep -x dockerd >/dev/null && exec tail -f /dev/null
 exec dockerd >/var/log/dockerd.log 2>&1
 EOF
@@ -158,12 +182,27 @@ chmod 755 /usr/local/bin/portside-engine
 cat > /etc/wsl.conf <<'EOF'
 [user]
 default = portside
+[network]
+generateResolvConf = false
 [interop]
 appendWindowsPath = false
 EOF
+[ -f /etc/resolv.conf.wsl ] || cat /etc/resolv.conf > /etc/resolv.conf.wsl 2>/dev/null || true
 mkdir -p /home/portside/Sites
 chown -R portside:portside /home/portside
+echo "$2" > /etc/portside-provision
 "#;
+
+/// Fingerprint of `PROVISION`, stored in the distro, so an updated Portside
+/// re-runs setup by itself (FNV-1a: stable across builds and platforms).
+pub fn provision_id() -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in PROVISION.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
 
 fn wsl_exe() -> PathBuf {
     PathBuf::from(r"C:\Windows\System32\wsl.exe")
@@ -172,6 +211,43 @@ fn wsl_exe() -> PathBuf {
 /// Run wsl.exe and read its (often UTF-16) output.
 async fn wsl(args: &[&str]) -> AppResult<process::Captured> {
     Ok(process::capture(&wsl_exe(), args).await?)
+}
+
+/// Like `wsl`, but gives up after `secs`: a Linux system that's still
+/// starting, or a Docker that's stuck, must never hang Portside.
+async fn wsl_quick(args: &[&str], secs: u64) -> Option<process::Captured> {
+    match tokio::time::timeout(std::time::Duration::from_secs(secs), wsl(args)).await {
+        Ok(Ok(out)) => Some(out),
+        Ok(Err(e)) => {
+            log::debug!("wsl {} failed: {e}", args.join(" "));
+            None
+        }
+        Err(_) => {
+            log::debug!("wsl {} timed out after {secs} s", args.join(" "));
+            None
+        }
+    }
+}
+
+/// The end of Docker's own log inside the distro, for diagnostics.
+pub async fn dockerd_log() -> String {
+    wsl_quick(
+        &[
+            "-d",
+            DISTRO,
+            "-u",
+            "root",
+            "--exec",
+            "tail",
+            "-n",
+            "30",
+            "/var/log/dockerd.log",
+        ],
+        10,
+    )
+    .await
+    .map(|o| format!("{}{}", o.stdout, o.stderr))
+    .unwrap_or_default()
 }
 
 /// Is Portside's distro set up?
@@ -219,37 +295,29 @@ pub fn start_keepalive() {
 
 /// Docker inside the distro answers.
 pub async fn docker_ready() -> bool {
-    wsl(&[
-        "-d",
-        DISTRO,
-        "-u",
-        USER,
-        "--exec",
-        "docker",
-        "info",
-        "--format",
-        "{{.ServerVersion}}",
-    ])
-    .await
-    .map(|o| o.success)
-    .unwrap_or(false)
+    docker_version().await.is_some()
 }
 
 /// Docker's version inside the distro, once it answers.
 pub async fn docker_version() -> Option<String> {
-    let o = wsl(&[
-        "-d",
-        DISTRO,
-        "-u",
-        USER,
-        "--exec",
-        "docker",
-        "info",
-        "--format",
-        "{{.ServerVersion}}",
-    ])
-    .await
-    .ok()?;
+    let o = wsl_quick(
+        &[
+            "-d",
+            DISTRO,
+            "-u",
+            USER,
+            "--exec",
+            "docker",
+            "info",
+            "--format",
+            "{{.ServerVersion}}",
+        ],
+        15,
+    )
+    .await?;
+    if !o.success {
+        log::debug!("built-in engine: docker info: {}", o.stderr.trim());
+    }
     o.success.then(|| o.stdout.trim().to_string())
 }
 
@@ -314,42 +382,176 @@ pub async fn install(app: &AppHandle) -> AppResult<String> {
     ddev?;
 
     emit("docker");
+    // Start from a fresh Linux system: an earlier try may have left it stuck.
+    // Only Portside's own system is stopped, never the person's others.
+    let _ = wsl_quick(&["--terminate", DISTRO], 30).await;
+    let mut probe = wsl_quick(&["-d", DISTRO, "-u", "root", "--exec", "echo", "ok"], 90).await;
+    // Still stuck: restart WSL itself, but only when Portside's system is
+    // the only one, so the person's own Linux systems are never stopped.
+    if !probe.as_ref().is_some_and(|o| o.success) {
+        let others = wsl_quick(&["--list", "--quiet"], 30)
+            .await
+            .map(|o| only_ours(&o.stdout))
+            .unwrap_or(false);
+        if others {
+            log::info!("built-in engine: restarting WSL (only Portside's system is set up)");
+            let _ = wsl_quick(&["--shutdown"], 60).await;
+            probe = wsl_quick(&["-d", DISTRO, "-u", "root", "--exec", "echo", "ok"], 120).await;
+        }
+    }
+    log::info!(
+        "built-in engine: Linux system answers: {}",
+        probe
+            .as_ref()
+            .map(|o| format!("{} {}", o.stdout.trim(), o.stderr.trim()))
+            .unwrap_or_else(|| "no".into())
+    );
+    if !probe.is_some_and(|o| o.success) {
+        return Err(AppError::Fix(
+            "Portside's Linux system isn't responding. Restart Windows, then try again.".into(),
+        ));
+    }
     let tools = to_linux(&download).unwrap_or_default();
-    let out = wsl(&[
-        "-d",
-        DISTRO,
-        "-u",
-        "root",
-        "--exec",
-        "sh",
-        "-c",
-        PROVISION,
-        "provision",
-        &tools,
-    ])
-    .await?;
-    if !out.success {
-        log::warn!("built-in engine provision failed: {}", out.stderr);
+    // Downloads Docker inside the Linux system: allow a slow connection.
+    let out = wsl_quick(
+        &[
+            "-d",
+            DISTRO,
+            "-u",
+            "root",
+            "--exec",
+            "sh",
+            "-c",
+            PROVISION,
+            "provision",
+            &tools,
+            &provision_id(),
+        ],
+        600,
+    )
+    .await;
+    if !out.as_ref().is_some_and(|o| o.success) {
+        let log = wsl_quick(
+            &[
+                "-d",
+                DISTRO,
+                "-u",
+                "root",
+                "--exec",
+                "tail",
+                "-n",
+                "40",
+                "/var/log/portside-provision.log",
+            ],
+            15,
+        )
+        .await
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+        log::warn!(
+            "built-in engine provision {}: {}\nprovision log:\n{log}",
+            if out.is_some() { "failed" } else { "timed out" },
+            out.map(|o| format!("{} {}", o.stdout, o.stderr))
+                .unwrap_or_default()
+                .trim()
+        );
         return Err(AppError::Fix(
             "Setting up Docker inside Portside's Linux system didn't work. Check the internet connection and try again.".into(),
         ));
     }
     // wsl.conf changes apply on the next start.
-    let _ = wsl(&["--terminate", DISTRO]).await;
+    let _ = wsl_quick(&["--terminate", DISTRO], 30).await;
 
     emit("starting");
+    // Set up: from now on Portside uses it, even if Docker is slow to start.
+    remember(app)?;
     set_active(true);
     start_keepalive();
-    for _ in 0..30 {
+    // First starts can be slow, especially inside a virtual machine.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(240);
+    while std::time::Instant::now() < deadline {
         if docker_ready().await {
             emit("done");
             return Ok("Docker is set up and running. Your sites can start now.".into());
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
-    Err(AppError::Fix(
-        "Docker was set up but didn't start. Restart Portside and try again.".into(),
-    ))
+    log::warn!(
+        "built-in engine: Docker hasn't answered yet. dockerd.log:\n{}",
+        dockerd_log().await
+    );
+    Ok("Docker is set up and still starting. The first start can take a few minutes; Health shows when it's ready.".into())
+}
+
+/// On start: if this Portside's setup script is newer than the one the
+/// distro was set up with, run it again (it only adds and updates), then
+/// start Docker.
+pub async fn ensure_current(app: AppHandle) {
+    let stored = wsl_quick(
+        &[
+            "-d",
+            DISTRO,
+            "-u",
+            "root",
+            "--exec",
+            "cat",
+            "/etc/portside-provision",
+        ],
+        60,
+    )
+    .await
+    .map(|o| o.stdout.trim().to_string())
+    .unwrap_or_default();
+    if stored != provision_id() {
+        log::info!(
+            "built-in engine: updating its setup ({stored:?} -> {})",
+            provision_id()
+        );
+        let tools = app
+            .path()
+            .app_local_data_dir()
+            .ok()
+            .and_then(|d| to_linux(&d.join("wsl").join("download")))
+            .unwrap_or_default();
+        let out = wsl_quick(
+            &[
+                "-d",
+                DISTRO,
+                "-u",
+                "root",
+                "--exec",
+                "sh",
+                "-c",
+                PROVISION,
+                "provision",
+                &tools,
+                &provision_id(),
+            ],
+            600,
+        )
+        .await;
+        if !out.is_some_and(|o| o.success) {
+            log::warn!(
+                "built-in engine: updating its setup didn't work; Docker starts with the old one"
+            );
+        }
+        let _ = wsl_quick(&["--terminate", DISTRO], 30).await;
+    }
+    start_keepalive();
+}
+
+/// Save that the built-in engine is in use.
+fn remember(app: &AppHandle) -> AppResult<()> {
+    let state = app.state::<crate::settings::SettingsState>();
+    let updated = {
+        let mut s = state
+            .0
+            .lock()
+            .map_err(|_| AppError::Fix("Settings are busy.".into()))?;
+        s.builtin_engine = true;
+        s.clone()
+    };
+    crate::settings::save(app, &updated)
 }
 
 /// Plain English for wsl.exe errors.
@@ -417,6 +619,19 @@ mod tests {
     }
 
     #[test]
+    fn provision_id_is_stable() {
+        assert_eq!(provision_id(), provision_id());
+        assert_eq!(provision_id().len(), 16);
+    }
+
+    #[test]
+    fn only_portside_distro() {
+        assert!(only_ours("Portside\r\n"));
+        assert!(!only_ours("Portside\r\nUbuntu\r\n"));
+        assert!(!only_ours(""));
+    }
+
+    #[test]
     fn distro_list() {
         assert!(distro_listed("Ubuntu\r\nPortside\r\n"));
         assert!(distro_listed("portside"));
@@ -453,6 +668,10 @@ mod tests {
             "downloads happen in Portside, verified"
         );
         assert!(PROVISION.contains("addgroup portside docker"));
+        assert!(
+            PROVISION.contains("disable_ipv6=1"),
+            "image pulls need IPv4"
+        );
     }
 
     #[test]

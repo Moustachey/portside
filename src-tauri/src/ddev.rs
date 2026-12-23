@@ -84,6 +84,8 @@ pub async fn list(ddev: &Path) -> AppResult<Vec<Project>> {
         // Paths inside Portside's WSL system, as Windows sees them.
         for p in &mut projects {
             p.approot = crate::wsl::to_windows(&p.approot).display().to_string();
+            // Show the folder the way Windows shows it, not /mnt/c/...
+            p.shortroot = p.approot.clone();
         }
     }
     Ok(projects)
@@ -332,6 +334,12 @@ pub fn spawn_steps(
                     .any(|p| p != "WSL");
             let e = translate::for_engine(e, docker_installed);
             log::warn!("job {job_id} explanation: {} | {}", e.title, e.detail);
+            if crate::wsl::active() {
+                log::debug!(
+                    "built-in engine state after job {job_id}:\n{}",
+                    crate::wsl::dockerd_log().await
+                );
+            }
             Some(e)
         };
         let _ = app.emit(

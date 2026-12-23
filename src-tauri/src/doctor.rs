@@ -707,21 +707,7 @@ async fn apply_inner(
             let version = crate::installer::install_ddev(app, &dir).await?;
             Ok(format!("DDEV {version} is installed and ready."))
         }
-        FixId::InstallBuiltInEngine => {
-            let msg = crate::wsl::install(app).await?;
-            use tauri::Manager;
-            let state = app.state::<crate::settings::SettingsState>();
-            let updated = {
-                let mut s = state
-                    .0
-                    .lock()
-                    .map_err(|_| AppError::Fix("Settings are busy.".into()))?;
-                s.builtin_engine = true;
-                s.clone()
-            };
-            crate::settings::save(app, &updated)?;
-            Ok(msg)
-        }
+        FixId::InstallBuiltInEngine => crate::wsl::install(app).await,
         FixId::StartEngine if crate::wsl::active() => {
             crate::wsl::start_keepalive();
             Ok("Starting Portside's built-in engine…".into())

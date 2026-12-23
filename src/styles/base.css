@@ -49,6 +49,13 @@ button {
   border-radius: var(--ps-radius-sm);
 }
 
+/* Checkboxes and radio buttons keep their own shape when focused. */
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  border-radius: revert;
+  outline-offset: 1px;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

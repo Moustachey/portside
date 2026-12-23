@@ -125,6 +125,18 @@ pub fn sandbox_projects() -> Option<Vec<String>> {
     Some(parse_project_list(&yaml))
 }
 
+/// Folders of the sites in the sandbox's own `project_list.yaml`.
+pub fn sandbox_approots() -> Vec<String> {
+    let Some(dir) = sandbox_ddev_dir() else {
+        return Vec::new();
+    };
+    let yaml = std::fs::read_to_string(dir.join("project_list.yaml")).unwrap_or_default();
+    crate::sites::parse_registered(&yaml)
+        .into_iter()
+        .map(|(_, root)| root.replace("''", "'"))
+        .collect()
+}
+
 /// The last `n` lines of a text file, for diagnostics.
 pub fn tail(path: &Path, n: usize) -> String {
     let text = std::fs::read_to_string(path).unwrap_or_default();

@@ -46,8 +46,25 @@
     }
   }
 
+  // Watched folders are re-scanned at most once a minute.
+  let syncedAt = 0;
+  async function syncFolders() {
+    if (Date.now() - syncedAt < 60_000) return;
+    syncedAt = Date.now();
+    try {
+      const r = await api.syncWatchedFolders();
+      const parts = [];
+      if (r.added.length) parts.push(`Added from your folders: ${r.added.join(", ")}.`);
+      if (r.removed.length) parts.push(`No longer in your folders: ${r.removed.join(", ")}.`);
+      if (parts.length) toast = parts.join(" ");
+    } catch {
+      // The site list still shows; Health explains DDEV problems.
+    }
+  }
+
   async function refresh() {
     loading = true;
+    await syncFolders();
     try {
       // DDEV reports "no projects" when Docker is down, so check the engine too.
       const [list, eng] = await Promise.all([api.listProjects(), api.engineStatus()]);
