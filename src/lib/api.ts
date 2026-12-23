@@ -28,6 +28,8 @@ export interface Settings {
   editor: string | null;
   /** Browser per site (site name to browser id). */
   siteBrowsers: Record<string, string>;
+  /** Domain for new sites, e.g. "local"; null means ddev.site. */
+  siteDomain: string | null;
 }
 
 export interface DiskUse {
@@ -281,10 +283,10 @@ export const api = {
   engineStatus: () => invoke<EngineStatus>("engine_status"),
   engineRecommendation: (usage: Usage) => invoke<Recommendation>("engine_recommendation", { usage }),
   sitesFolder: () => invoke<string>("sites_folder"),
-  createSite: (name: string, template: SiteTemplate, parent: string | null) =>
-    invoke<SiteCreated>("create_site", { name, template, parent }),
-  resumeSite: (name: string, template: SiteTemplate, folder: string) =>
-    invoke<JobStarted>("resume_site", { name, template, folder }),
+  createSite: (name: string, template: SiteTemplate, parent: string | null, domain: string | null) =>
+    invoke<SiteCreated>("create_site", { name, template, parent, domain }),
+  resumeSite: (name: string, template: SiteTemplate, folder: string, domain: string | null = null) =>
+    invoke<JobStarted>("resume_site", { name, template, folder, domain }),
   listStarters: () => invoke<StarterInfo[]>("list_starters"),
   adminLinks: () => invoke<Record<string, string>>("admin_links"),
   addExistingSite: (folder: string) => invoke<JobStarted>("add_existing_site", { folder }),

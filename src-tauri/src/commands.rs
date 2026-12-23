@@ -834,15 +834,34 @@ pub async fn create_site(
     name: String,
     template: String,
     parent: Option<String>,
+    domain: Option<String>,
 ) -> AppResult<SiteCreated> {
     let settings = current_settings(&state);
     sites::validate_new_name(&name)?;
+    let domain = domain
+        .or(settings.site_domain.clone())
+        .map(|d| d.trim().trim_start_matches('.').to_lowercase())
+        .filter(|d| !d.is_empty() && d != crate::hosts::DEFAULT_TLD);
+    if let Some(d) = &domain {
+        if !crate::hosts::valid_tld(d) {
+            return Err(AppError::InvalidSettings(
+                "Use a domain like local or test: lower case letters, numbers, dashes and dots."
+                    .into(),
+            ));
+        }
+    }
     let tpl = resolve_template(&app, &settings, &template)?;
     let bin = ddev_binary(&state)?;
     if ddev::list(&bin).await?.iter().any(|p| p.name == name) || owned_elsewhere(&name) {
         return Err(AppError::InvalidSettings(format!(
             "You already have a site called \"{name}\". Pick another name."
         )));
+    }
+    // A domain other than DDEV's own needs a hosts line. Ask before making
+    // anything, so closing the password window leaves nothing behind.
+    if let Some(d) = &domain {
+        let host = format!("{name}.{d}");
+        crate::hosts::add(&crate::hosts::missing(&[host]).await).await?;
     }
     let parent = parent
         .map(PathBuf::from)
@@ -865,7 +884,10 @@ pub async fn create_site(
         _ => None,
     };
     sites::CreatedSites::new(&app.path().app_data_dir()?).add(&name, &dir)?;
-    let steps = plan_for(&tpl, &name, &dir, login.as_ref());
+    let mut steps = plan_for(&tpl, &name, &dir, login.as_ref());
+    if let Some(d) = &domain {
+        steps = sites::with_domain(steps, d, &dir);
+    }
     let preview = sites::preview(&steps, login.as_ref().map(|l| l.password.as_str()));
     let job = ddev::spawn_steps(&app, bin, steps, preview)?;
     Ok(SiteCreated {
@@ -1047,9 +1069,12 @@ pub async fn resume_site(
     name: String,
     template: String,
     folder: String,
+    domain: Option<String>,
 ) -> AppResult<JobStarted> {
     let settings = current_settings(&state);
     sites::validate_new_name(&name)?;
+    let domain = domain
+        .filter(|d| !d.is_empty() && d != crate::hosts::DEFAULT_TLD && crate::hosts::valid_tld(d));
     let dir = PathBuf::from(&folder);
     if !dir.is_dir() {
         return Err(AppError::InvalidSettings(format!(
@@ -1058,7 +1083,11 @@ pub async fn resume_site(
     }
     let tpl = resolve_template(&app, &settings, &template)?;
     let login = Logins::new(&app.path().app_data_dir()?).get(&name);
-    let steps = sites::resume(plan_for(&tpl, &name, &dir, login.as_ref()), &dir);
+    let mut plan = plan_for(&tpl, &name, &dir, login.as_ref());
+    if let Some(d) = &domain {
+        plan = sites::with_domain(plan, d, &dir);
+    }
+    let steps = sites::resume(plan, &dir);
     let bin = ddev_binary(&state)?;
     let preview = sites::preview(&steps, login.as_ref().map(|l| l.password.as_str()));
     ddev::spawn_steps(&app, bin, steps, preview)

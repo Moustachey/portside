@@ -107,6 +107,13 @@ remove "$DATA"
 remove "$CONFIG"
 remove "$CACHE"
 
+# Site addresses Portside added to the hosts file (lines ending "# added by Portside").
+if grep -q "# added by Portside$" /etc/hosts 2>/dev/null; then
+  say "  remove site addresses Portside added to /etc/hosts (asks for your password):"
+  grep "# added by Portside$" /etc/hosts | sed 's/^/    /'
+  run sudo sed -i '/# added by Portside$/d' /etc/hosts
+fi
+
 say ""
 say "Done. Not touched: ~/.ddev and your own DDEV projects, Docker Engine, Docker images, HTTPS certificates."
 say ""

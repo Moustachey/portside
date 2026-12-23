@@ -180,6 +180,28 @@
   </section>
 
   <section class="card pad">
+    <h2>New sites</h2>
+    <label class="field">
+      <span class="muted">Address ending for new sites</span>
+      <input
+        class="mono"
+        type="text"
+        placeholder="ddev.site"
+        value={settings.siteDomain ?? ""}
+        onchange={(e) => {
+          const v = e.currentTarget.value.trim().toLowerCase().replace(/^\.+/, "");
+          update({ siteDomain: v && v !== "ddev.site" ? v : null });
+        }}
+      />
+    </label>
+    <p class="hint muted">
+      New sites get addresses like my-site.{settings.siteDomain || "ddev.site"}. Leave empty for ddev.site, which works
+      without changes to your computer. Other endings (for example local or test) are added to your computer with your
+      password. Existing sites keep their addresses, and you can still change the ending for each new site.
+    </p>
+  </section>
+
+  <section class="card pad">
     <h2>Browser and editor</h2>
     <div class="pair">
       <label class="field">

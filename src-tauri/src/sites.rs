@@ -110,6 +110,21 @@ pub fn plan_basic(name: &str, dir: &Path) -> Vec<Step> {
     ]
 }
 
+/// Give a new site its own domain: `--project-tld` on its first
+/// `ddev config` step (or a config step of its own before anything else).
+pub fn with_domain(mut steps: Vec<Step>, tld: &str, dir: &Path) -> Vec<Step> {
+    let flag = format!("--project-tld={tld}");
+    if let Some(step) = steps
+        .iter_mut()
+        .find(|s| s.args.first().map(String::as_str) == Some("config"))
+    {
+        step.args.push(flag);
+    } else {
+        steps.insert(0, Step::new(&["config", &flag]).in_dir(dir));
+    }
+    steps
+}
+
 /// Steps for a starter from a Pack, with `{name}`, `{user}` and
 /// `{password}` filled in.
 pub fn plan_starter(
@@ -832,6 +847,19 @@ pub fn too_broad(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_sites_get_their_domain_on_the_config_step() {
+        let d = Path::new("/s/blog");
+        let steps = with_domain(plan_basic("blog", d), "local", d);
+        assert_eq!(steps.len(), 2);
+        assert_eq!(
+            steps[0].args.last().map(String::as_str),
+            Some("--project-tld=local")
+        );
+        let bare = with_domain(vec![Step::new(&["start", "-y"])], "test", d);
+        assert_eq!(bare[0].args, vec!["config", "--project-tld=test"]);
+    }
 
     #[test]
     fn database_can_be_left_out() {

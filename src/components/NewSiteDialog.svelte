@@ -19,6 +19,9 @@
   let kind = $state<SiteTemplate>("php");
   let starters = $state<StarterInfo[]>([]);
   let parent = $state("");
+  let domain = $state("ddev.site");
+  const cleanDomain = $derived(domain.trim().toLowerCase().replace(/^\.+/, ""));
+  const domainOk = $derived(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(cleanDomain));
   let error = $state<string | null>(null);
   let busy = $state(false);
 
@@ -58,6 +61,7 @@
     dialog.showModal();
     loadStarters();
     api.sitesFolder().then((p) => (parent ||= p));
+    api.getSettings().then((s) => (domain = s.siteDomain || "ddev.site")).catch(() => {});
   });
 
   async function changeFolder() {
@@ -86,12 +90,13 @@
     busy = true;
     error = null;
     try {
-      const created = await api.createSite(finalName, kind, parent || null);
+      const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
+      const created = await api.createSite(finalName, kind, parent || null, siteDomain);
       const siteName = finalName;
       const siteKind = kind;
       jobs.add(created.job, `Creating ${siteName}`, {
         project: siteName,
-        retry: () => api.resumeSite(siteName, siteKind, created.folder),
+        retry: () => api.resumeSite(siteName, siteKind, created.folder, siteDomain),
       });
       onCreated(siteName, created.login);
       dialog.close();
@@ -111,10 +116,32 @@
       <span>Name</span>
       <!-- svelte-ignore a11y_autofocus -->
       <input bind:value={name} placeholder="my-site" autocomplete="off" spellcheck="false" autofocus />
-      {#if finalName}
-        <span class="hint muted">Address: <span class="mono">{finalName}.ddev.site</span></span>
-      {/if}
     </label>
+
+    <div class="field">
+      <label for="site-domain">Address</label>
+      <div class="address">
+        <span class="mono">{finalName || "my-site"}.</span>
+        <input
+          id="site-domain"
+          class="domain"
+          bind:value={domain}
+          autocomplete="off"
+          spellcheck="false"
+          aria-invalid={!domainOk}
+          aria-describedby="domain-hint"
+        />
+      </div>
+      <span id="domain-hint" class="hint muted">
+        {#if !domainOk}
+          Use lower case letters, numbers, dashes and dots, like local or test.
+        {:else if cleanDomain === "ddev.site"}
+          Works straight away. Change the ending (for example to local) if you prefer.
+        {:else}
+          Portside adds this address to your computer, which asks for your password once.
+        {/if}
+      </span>
+    </div>
 
     <fieldset>
       <legend>Type</legend>
@@ -135,7 +162,7 @@
 
     <div class="buttons">
       <button type="button" class="btn" onclick={() => dialog.close()}>Cancel</button>
-      <button type="submit" class="btn btn-primary" disabled={busy || !finalName || locked(kinds.find((k) => k.id === kind) ?? kinds[0])}>
+      <button type="submit" class="btn btn-primary" disabled={busy || !finalName || !domainOk || locked(kinds.find((k) => k.id === kind) ?? kinds[0])}>
         {busy ? "Creating…" : "Create site"}
       </button>
     </div>
@@ -183,6 +210,15 @@
     display: flex;
     flex-direction: column;
     gap: var(--ps-space-1);
+  }
+  .address {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .address .domain {
+    flex: 1;
+    min-width: 0;
   }
   input:not([type]) {
     font: inherit;

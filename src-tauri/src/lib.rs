@@ -1,5 +1,9 @@
 //! Portside: an elegant, cross-platform desktop app for DDEV.
 
+// Some helpers are only used on Windows or Linux. Linux and Windows CI still
+// catch real dead code; this keeps macOS-only builds from failing on it.
+#![cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
+
 mod apps;
 mod commands;
 mod dbtools;
@@ -9,6 +13,7 @@ mod devmode;
 mod doctor;
 mod engine;
 mod error;
+mod hosts;
 mod https;
 mod installer;
 mod logs;

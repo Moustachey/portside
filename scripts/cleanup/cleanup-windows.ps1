@@ -149,5 +149,17 @@ foreach ($c in $creds) {
   if (-not $DryRun) { cmdkey /delete:$c | Out-Null }
 }
 
+# Site addresses Portside added to the hosts file (lines ending "# added by Portside").
+$hostsFile = "$env:windir\System32\drivers\etc\hosts"
+$ours = Get-Content $hostsFile -ErrorAction SilentlyContinue | Where-Object { $_ -match '# added by Portside$' }
+if ($ours) {
+  Say "  remove site addresses Portside added to the hosts file (Windows asks for permission):"
+  $ours | ForEach-Object { Say "    $_" }
+  if (-not $DryRun) {
+    $cmd = "(Get-Content '$hostsFile') | Where-Object { `$_ -notmatch '# added by Portside`$' } | Set-Content -Encoding ascii '$hostsFile'"
+    Start-Process powershell.exe -ArgumentList '-NoProfile', '-Command', $cmd -Verb RunAs -Wait
+  }
+}
+
 Say ""
 Say "Done. Not touched: ~\.ddev and your own DDEV projects, Docker, WSL, Docker images."

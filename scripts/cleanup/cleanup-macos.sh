@@ -111,6 +111,13 @@ while security find-generic-password -s "$ID" >/dev/null 2>&1; do
   security delete-generic-password -s "$ID" >/dev/null 2>&1 || break
 done
 
+# Site addresses Portside added to the hosts file (lines ending "# added by Portside").
+if grep -q "# added by Portside$" /etc/hosts 2>/dev/null; then
+  say "  remove site addresses Portside added to /etc/hosts (asks for your password):"
+  grep "# added by Portside$" /etc/hosts | sed 's/^/    /'
+  run sudo sed -i '' '/# added by Portside$/d' /etc/hosts
+fi
+
 say ""
 say "Done. Not touched: ~/.ddev and your own DDEV projects, OrbStack, Docker images, the HTTPS certificate authority (mkcert) in the System keychain."
 say "Sites made with the sandbox switched off live in your normal DDEV list; remove those with: ddev delete <name>"

@@ -79,6 +79,9 @@ pub struct Settings {
     pub editor: Option<String>,
     /// Browser per site (site name to browser id), overriding `browser`.
     pub site_browsers: std::collections::BTreeMap<String, String>,
+    /// Domain for new sites, e.g. "local" for blog.local. Empty means
+    /// DDEV's own (ddev.site). Existing sites keep theirs.
+    pub site_domain: Option<String>,
 }
 
 impl Default for Settings {
@@ -101,6 +104,7 @@ impl Default for Settings {
             browser: None,
             editor: None,
             site_browsers: Default::default(),
+            site_domain: None,
         }
     }
 }
@@ -112,6 +116,13 @@ impl Settings {
             return Err(AppError::InvalidSettings(
                 "Portside needs to be visible somewhere: keep either the menu bar/tray icon or the Dock/taskbar icon switched on.".into(),
             ));
+        }
+        if let Some(d) = &self.site_domain {
+            if !crate::hosts::valid_tld(d) {
+                return Err(AppError::InvalidSettings(
+                    "Use a domain like local or test: lower case letters, numbers, dashes and dots.".into(),
+                ));
+            }
         }
         let site_browsers_ok = self.site_browsers.iter().all(|(site, id)| {
             crate::ddev::validate_project_name(site).is_ok()
