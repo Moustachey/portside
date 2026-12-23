@@ -14,6 +14,7 @@
   import SiteSettingsDialog from "./SiteSettingsDialog.svelte";
   import AddonsDialog from "./AddonsDialog.svelte";
   import DuplicateDialog from "./DuplicateDialog.svelte";
+  import SaveKitDialog from "./SaveKitDialog.svelte";
   import { tick } from "svelte";
   import { projectTypeLabel } from "../lib/labels";
   import { ui } from "../lib/mode.svelte";
@@ -91,6 +92,8 @@
   let showSettings = $state(false);
   let showAddons = $state(false);
   let showDuplicate = $state(false);
+  let showTerminal = $state(false);
+  let showKit = $state(false);
   let menu = $state<HTMLDivElement>();
   let moreButton = $state<HTMLButtonElement>();
 
@@ -234,7 +237,9 @@
           <button role="menuitem" onclick={() => choose(() => (showSettings = true))} disabled={busy}>Site settings…</button>
           <button role="menuitem" onclick={() => choose(() => (showAddons = true))}>Add-ons…</button>
           <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
+          <button role="menuitem" onclick={() => choose(() => (showTerminal = true))} disabled={!running}>Terminal…</button>
           <button role="menuitem" onclick={() => choose(() => (showDuplicate = true))} disabled={busy}>Copy site…</button>
+          <button role="menuitem" onclick={() => choose(() => (showKit = true))} disabled={busy}>Save as Kit…</button>
           <button role="menuitem" onclick={() => choose(() => (showRename = true))} disabled={busy}>
             Rename…
           </button>
@@ -254,6 +259,15 @@
   {/if}
   {#if showDatabase}
     <DatabaseDialog {project} onClose={() => (showDatabase = false)} />
+  {/if}
+  {#if showTerminal}
+    <!-- Loaded only when opened: the terminal is the largest part of the app. -->
+    {#await import("./TerminalDialog.svelte") then m}
+      <m.default {project} onClose={() => (showTerminal = false)} />
+    {/await}
+  {/if}
+  {#if showKit}
+    <SaveKitDialog {project} onClose={() => (showKit = false)} />
   {/if}
   {#if showDuplicate}
     <DuplicateDialog {project} onClose={() => (showDuplicate = false)} onDone={() => onRefresh?.()} />

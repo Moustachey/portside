@@ -1,7 +1,7 @@
 <script lang="ts">
   import { copyText } from "../lib/clipboard";
   import { save, open } from "@tauri-apps/plugin-dialog";
-  import { api, errorMessage, type AppInfo, type GlobalSettings, type InstalledApp, type Settings } from "../lib/api";
+  import { api, errorMessage, type AppInfo, type GlobalSettings, type InstalledApp, type Kit, type Settings } from "../lib/api";
   import { applyCustomCss } from "../lib/theme";
   import PacksSection from "../components/PacksSection.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -32,6 +32,21 @@
   ];
   // svelte-ignore state_referenced_locally
   let css = $state(settings.customCss);
+
+  let kitList = $state<Kit[]>([]);
+  let kitConfirm = $state<string | null>(null);
+  $effect(() => {
+    api.listKits().then((k) => (kitList = k)).catch(() => {});
+  });
+  async function removeKit(id: string) {
+    try {
+      await api.deleteKit(id);
+      kitList = kitList.filter((k) => k.id !== id);
+      kitConfirm = null;
+    } catch (e) {
+      message = { kind: "error", text: errorMessage(e) };
+    }
+  }
 
   // DDEV's own global settings.
   let ddevGlobal = $state<(GlobalSettings & { portsLocked: boolean }) | null>(null);
@@ -355,6 +370,30 @@
     {/if}
   </section>
 
+  <section class="card pad">
+    <h2>Kits</h2>
+    <p class="muted">Saved copies of sites to start new ones from. Make one with Save as Kit in a site's More menu.</p>
+    {#if kitList.length}
+      <ul class="kits">
+        {#each kitList as k (k.id)}
+          <li>
+            <span><strong>{k.name}</strong> <span class="muted small">from {k.fromSite}, {(k.bytes / 1024 / 1024).toFixed(1)} MB</span></span>
+            {#if kitConfirm === k.id}
+              <span class="row">
+                <button class="btn" onclick={() => (kitConfirm = null)}>Keep</button>
+                <button class="btn btn-danger" onclick={() => removeKit(k.id)}>Delete</button>
+              </span>
+            {:else}
+              <button class="btn btn-ghost" onclick={() => (kitConfirm = k.id)}>Delete…</button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="muted small">No Kits yet.</p>
+    {/if}
+  </section>
+
   <PacksSection onToggled={onPacksChanged} />
 
   {#if settings.builtinEngine}
@@ -497,6 +536,18 @@
     display: flex;
     flex-direction: column;
     gap: var(--ps-space-2);
+  }
+  .kits {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .kits li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: var(--ps-space-2) 0;
+    border-bottom: 1px solid var(--ps-border);
   }
   .swatches {
     display: flex;

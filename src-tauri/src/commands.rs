@@ -1084,7 +1084,18 @@ pub async fn import_backup(
     database: Option<String>,
     domain: Option<String>,
     parent: Option<String>,
+    kit: Option<String>,
 ) -> AppResult<FromFiles> {
+    // A Kit: Portside's own saved copy of a site, from its Kits folder.
+    let (archive, database, kit) = match kit.filter(|k| !k.is_empty()) {
+        Some(id) => {
+            let k = crate::kits::find(&app.path().app_data_dir()?, &id).ok_or_else(|| {
+                AppError::InvalidSettings("That Kit is gone. Pick another.".into())
+            })?;
+            (k.archive, Some(k.database).filter(|d| !d.is_empty()), true)
+        }
+        None => (archive, database, false),
+    };
     let settings = current_settings(&state);
     let domain = clean_domain(domain, &settings)?;
     let archive = PathBuf::from(archive);
@@ -1112,9 +1123,11 @@ pub async fn import_backup(
         .unwrap_or_else(|| effective_sites_folder(&settings));
     let dir = sites::prepare_folder(&parent, &name)?;
     let (src, dest) = (archive.clone(), dir.clone());
-    let files = tauri::async_runtime::spawn_blocking(move || crate::backup::extract(&src, &dest))
-        .await
-        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+    let strip = !kit;
+    let files =
+        tauri::async_runtime::spawn_blocking(move || crate::backup::extract(&src, &dest, strip))
+            .await
+            .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
     let db = database.or_else(|| crate::backup::find_dump(&dir));
     sites::CreatedSites::new(&app.path().app_data_dir()?).add(&name, &dir)?;
     let fresh = !dir.join(".ddev").join("config.yaml").exists();
@@ -1277,6 +1290,166 @@ pub async fn all_snapshots(
     })
     .await
     .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))
+}
+
+/// Open a terminal inside a running site (`ddev ssh`).
+#[tauri::command]
+pub async fn term_open(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    terms: State<'_, crate::terminal::Terminals>,
+    name: String,
+    cols: u16,
+    rows: u16,
+) -> AppResult<u64> {
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    if !project.status.to_lowercase().starts_with("running") {
+        return Err(AppError::Fix(
+            "Start the site first, then open its terminal.".into(),
+        ));
+    }
+    let mut cmd = crate::process::ddev_command(&bin, Some(&dir));
+    cmd.arg("ssh");
+    let std_cmd = std::mem::replace(cmd.as_std_mut(), std::process::Command::new("unused"));
+    terms.open(&app, std_cmd, cols.clamp(20, 500), rows.clamp(5, 200))
+}
+
+#[tauri::command]
+pub fn term_write(
+    terms: State<'_, crate::terminal::Terminals>,
+    id: u64,
+    data: String,
+) -> AppResult<()> {
+    terms.write(id, &data)
+}
+
+#[tauri::command]
+pub fn term_resize(
+    terms: State<'_, crate::terminal::Terminals>,
+    id: u64,
+    cols: u16,
+    rows: u16,
+) -> AppResult<()> {
+    terms.resize(id, cols.clamp(20, 500), rows.clamp(5, 200))
+}
+
+#[tauri::command]
+pub fn term_close(terms: State<'_, crate::terminal::Terminals>, id: u64) {
+    terms.close(id)
+}
+
+#[tauri::command]
+pub fn list_kits(app: AppHandle) -> AppResult<Vec<crate::kits::Kit>> {
+    Ok(crate::kits::list(&app.path().app_data_dir()?))
+}
+
+#[tauri::command]
+pub fn delete_kit(app: AppHandle, id: String) -> AppResult<()> {
+    crate::kits::delete(&app.path().app_data_dir()?, &id)
+}
+
+/// Save a site as a Kit: its files now, its database in the job that
+/// follows. The Kit shows up once the files are saved.
+#[tauri::command]
+pub async fn save_kit(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    kit_name: String,
+    description: String,
+) -> AppResult<JobStarted> {
+    let kit_name = kit_name.trim().to_string();
+    if kit_name.is_empty() || kit_name.chars().count() > 60 {
+        return Err(AppError::InvalidSettings(
+            "Give the Kit a name of up to 60 characters.".into(),
+        ));
+    }
+    let bin = ddev_binary(&state)?;
+    let (project, src) = site_folder(&bin, &name).await?;
+    let data = app.path().app_data_dir()?;
+    let id = crate::kits::new_id(&data, &kit_name);
+    let folder = crate::kits::dir(&data).join(&id);
+    let kit = crate::kits::Kit {
+        id: id.clone(),
+        name: kit_name,
+        description: description.trim().chars().take(300).collect(),
+        from_site: name.clone(),
+        kind: project.project_type.clone(),
+        created: crate::dbtools::now_secs(),
+        ..Default::default()
+    };
+    crate::kits::write_meta(&folder, &kit)?;
+    let (from, to) = (src.clone(), folder.join("files.tar.gz"));
+    let files =
+        tauri::async_runtime::spawn_blocking(move || crate::backup::archive_site(&from, &to))
+            .await
+            .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))?;
+    let files = match files {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = crate::kits::delete(&data, &id);
+            return Err(e);
+        }
+    };
+    log::info!("kit {id} from {name}: {files} files");
+    let yaml = std::fs::read_to_string(src.join(".ddev").join("config.yaml")).unwrap_or_default();
+    let mut steps = Vec::new();
+    if sites::uses_database(&yaml) {
+        let db = ddev_path(&bin, &folder.join("database.sql.gz").to_string_lossy())?;
+        steps.push(ddev::Step::new(&["start", "-y"]).in_dir(&src));
+        steps.push(ddev::Step::new(&["export-db", &format!("--file={db}")]).in_dir(&src));
+    } else {
+        steps.push(ddev::Step::new(&["describe", &name]).in_dir(&src));
+    }
+    start_job(&app, bin, steps)
+}
+
+/// Database apps DDEV can open a site's database in, when installed.
+#[tauri::command]
+pub async fn db_apps() -> Vec<crate::apps::Installed> {
+    if crate::wsl::active() {
+        return Vec::new();
+    }
+    tauri::async_runtime::spawn_blocking(|| crate::apps::installed(crate::apps::DB_APPS))
+        .await
+        .unwrap_or_default()
+}
+
+/// Open the site's database in a database app (DDEV fills in the details).
+#[tauri::command]
+pub async fn open_db_app(
+    state: State<'_, SettingsState>,
+    name: String,
+    app_id: String,
+) -> AppResult<()> {
+    let known = crate::apps::DB_APPS
+        .iter()
+        .find(|k| k.id == app_id)
+        .ok_or_else(|| AppError::InvalidSettings("Pick a database app from the list.".into()))?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let run = crate::process::ddev_command(&bin, Some(&dir))
+        .arg(known.id)
+        .output();
+    match tokio::time::timeout(std::time::Duration::from_secs(60), run).await {
+        Ok(Ok(o)) if o.status.success() => Ok(()),
+        Ok(Ok(o)) => {
+            log::warn!(
+                "ddev {}: {}",
+                known.id,
+                crate::process::decode(&o.stderr).trim()
+            );
+            Err(AppError::Fix(format!(
+                "{} didn't open. Make sure the site is running, then try again.",
+                known.name
+            )))
+        }
+        _ => Err(AppError::Fix(format!(
+            "{} didn't open in time.",
+            known.name
+        ))),
+    }
 }
 
 fn packs_dir(app: &AppHandle) -> AppResult<PathBuf> {

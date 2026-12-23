@@ -45,6 +45,9 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] New site from a backup (files archive plus database) and copy a site under a new name
 - [x] Set up step debugging in VS Code or Cursor with one click
 - [x] Find and delete old snapshots across all sites to free up space
+- [x] Kits: save a site as a Kit and start new sites from it
+- [x] Optional terminal inside a site (for people who want one)
+- [x] Open a site's database in TablePlus, Sequel Ace, Querious, DBeaver or HeidiSQL
 - [x] Command palette (Cmd+K on macOS, Ctrl+K elsewhere) and keyboard shortcuts
 - [ ] Signed installers for macOS, Windows and Linux
 

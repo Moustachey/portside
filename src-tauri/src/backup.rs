@@ -51,8 +51,10 @@ fn place(dest: &Path, rel: &Path, root: Option<&Path>) -> Option<PathBuf> {
     (!rel.as_os_str().is_empty()).then(|| dest.join(rel))
 }
 
-/// Unpack `archive` into `dest`. Returns how many files were written.
-pub fn extract(archive: &Path, dest: &Path) -> AppResult<usize> {
+/// Unpack `archive` into `dest`. With `strip_root`, a single top folder
+/// holding everything is dropped (backups often have one). Returns how
+/// many files were written.
+pub fn extract(archive: &Path, dest: &Path, strip_root: bool) -> AppResult<usize> {
     let name = archive.to_string_lossy();
     let kind = archive_kind(&name)
         .ok_or_else(|| AppError::InvalidSettings("Pick a .zip, .tar.gz or .tar file.".into()))?;
@@ -68,7 +70,7 @@ pub fn extract(archive: &Path, dest: &Path) -> AppResult<usize> {
                 paths.push(p);
             }
         }
-        let root = common_root(&paths);
+        let root = common_root(&paths).filter(|_| strip_root);
         for i in 0..zip.len() {
             let mut f = zip.by_index(i).map_err(|_| bad())?;
             let Some(rel) = f.enclosed_name().and_then(|p| safe(&p)) else {
@@ -105,7 +107,7 @@ pub fn extract(archive: &Path, dest: &Path) -> AppResult<usize> {
                 paths.push(p);
             }
         }
-        let root = common_root(&paths);
+        let root = common_root(&paths).filter(|_| strip_root);
         for e in open()?.entries().map_err(|_| bad())? {
             let mut e = e.map_err(|_| bad())?;
             let Some(rel) = e.path().ok().and_then(|p| safe(&p)) else {
@@ -191,6 +193,44 @@ pub fn copy_site(from: &Path, to: &Path) -> AppResult<usize> {
     Ok(count)
 }
 
+/// Pack a site's files into a .tar.gz (without DDEV's own state), for a
+/// Kit. Returns how many files went in.
+pub fn archive_site(from: &Path, to: &Path) -> AppResult<usize> {
+    fn walk(
+        b: &mut tar::Builder<flate2::write::GzEncoder<std::fs::File>>,
+        dir: &Path,
+        root: &Path,
+        count: &mut usize,
+    ) -> AppResult<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+            if skip_in_copy(&rel) {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(&path)?;
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                walk(b, &path, root, count)?;
+            } else {
+                b.append_path_with_name(&path, &rel)?;
+                *count += 1;
+            }
+        }
+        Ok(())
+    }
+    let file = std::fs::File::create(to)?;
+    let gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+    let mut b = tar::Builder::new(gz);
+    let mut count = 0;
+    walk(&mut b, from, from, &mut count)?;
+    b.into_inner()?.finish()?;
+    Ok(count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,9 +275,26 @@ mod tests {
         }
         let dest = d.join("out");
         std::fs::create_dir_all(&dest).unwrap();
-        assert_eq!(extract(&archive, &dest).unwrap(), 2);
+        assert_eq!(extract(&archive, &dest, true).unwrap(), 2);
         assert!(dest.join("index.php").is_file());
         assert_eq!(find_dump(&dest), Some(dest.join("dump.sql")));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn kit_archives_unpack_again() {
+        let d = tmp("kit");
+        let src = d.join("a");
+        std::fs::create_dir_all(src.join("wp")).unwrap();
+        std::fs::create_dir_all(src.join(".ddev/db_snapshots")).unwrap();
+        std::fs::write(src.join("wp/index.php"), "<?php").unwrap();
+        std::fs::write(src.join(".ddev/db_snapshots/x.gz"), "x").unwrap();
+        let tgz = d.join("files.tar.gz");
+        assert_eq!(archive_site(&src, &tgz).unwrap(), 1);
+        let out = d.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        assert_eq!(extract(&tgz, &out, false).unwrap(), 1);
+        assert!(out.join("wp/index.php").is_file());
         std::fs::remove_dir_all(&d).ok();
     }
 

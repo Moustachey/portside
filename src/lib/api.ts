@@ -312,6 +312,18 @@ export interface GlobalSettings {
   instrumentation: boolean;
 }
 
+export interface Kit {
+  id: string;
+  name: string;
+  description: string;
+  fromSite: string;
+  kind: string;
+  created: number;
+  bytes: number;
+  archive: string;
+  database: string;
+}
+
 export interface FromFiles {
   job: JobStarted;
   folder: string;
@@ -379,7 +391,18 @@ export const api = {
     database: string | null,
     domain: string | null,
     parent: string | null,
-  ) => invoke<FromFiles>("import_backup", { name, archive, database, domain, parent }),
+    kit: string | null = null,
+  ) => invoke<FromFiles>("import_backup", { name, archive, database, domain, parent, kit }),
+  termOpen: (name: string, cols: number, rows: number) => invoke<number>("term_open", { name, cols, rows }),
+  termWrite: (id: number, data: string) => invoke<void>("term_write", { id, data }),
+  termResize: (id: number, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
+  termClose: (id: number) => invoke<void>("term_close", { id }),
+  listKits: () => invoke<Kit[]>("list_kits"),
+  deleteKit: (id: string) => invoke<void>("delete_kit", { id }),
+  saveKit: (name: string, kitName: string, description: string) =>
+    invoke<JobStarted>("save_kit", { name, kitName, description }),
+  dbApps: () => invoke<InstalledApp[]>("db_apps"),
+  openDbApp: (name: string, appId: string) => invoke<void>("open_db_app", { name, appId }),
   duplicateSite: (name: string, newName: string, domain: string | null) =>
     invoke<FromFiles>("duplicate_site", { name, newName, domain }),
   setupEditorDebugging: (name: string) =>

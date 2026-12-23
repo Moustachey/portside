@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-  import { api, errorMessage, type SiteLogin, type SiteTemplate, type StarterInfo } from "../lib/api";
+  import { api, errorMessage, type Kit, type SiteLogin, type SiteTemplate, type StarterInfo } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
 
   let {
@@ -18,6 +18,7 @@
   let name = $state("");
   let kind = $state<SiteTemplate>("php");
   let starters = $state<StarterInfo[]>([]);
+  let kits = $state<Kit[]>([]);
   let parent = $state("");
   let archive = $state("");
   let database = $state("");
@@ -51,6 +52,7 @@
     { id: "static", label: "Static HTML", hint: "Plain HTML, CSS and JavaScript files." },
     { id: "backup", label: "From a backup", hint: "Your site's files (.zip, .tar.gz) and its database, if you have one." },
     ...starters.map((st) => ({ id: st.key, label: st.label, hint: st.description, starter: st })),
+    ...kits.map((k) => ({ id: `kit:${k.id}`, label: `Kit: ${k.name}`, hint: k.description || `Saved from ${k.fromSite}.` })),
   ]);
 
   const selected = $derived(kinds.find((k) => k.id === kind));
@@ -83,6 +85,7 @@
   onMount(() => {
     dialog.showModal();
     loadStarters();
+    api.listKits().then((k) => (kits = k)).catch(() => {});
     api.sitesFolder().then((p) => (parent ||= p));
     api.getSettings().then((s) => (domain = s.siteDomain || "ddev.site")).catch(() => {});
   });
@@ -112,6 +115,20 @@
     }
     busy = true;
     error = null;
+    if (kind.startsWith("kit:")) {
+      try {
+        const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
+        const made = await api.importBackup(finalName, "", null, siteDomain, parent || null, kind.slice(4));
+        jobs.add(made.job, `Creating ${finalName} from a Kit`, { project: finalName });
+        onCreated(finalName, null);
+        dialog.close();
+      } catch (e) {
+        error = errorMessage(e);
+      } finally {
+        busy = false;
+      }
+      return;
+    }
     if (kind === "backup") {
       try {
         if (!archive) throw new Error("Pick the backup of the site's files.");

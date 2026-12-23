@@ -36,6 +36,7 @@ flate2 = "1"
 tar = "0.4"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tauri-plugin-log = "2"
+portable-pty = "0.9"
 
 # Admin logins go in the system keychain (macOS Keychain, Windows Credential
 # Manager). Linux keeps them in a file only this user can read.

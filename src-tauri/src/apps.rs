@@ -151,6 +151,45 @@ pub const EDITORS: &[Known] = &[
     },
 ];
 
+/// Database apps DDEV can open a site in (`ddev <id>`), by id order.
+pub const DB_APPS: &[Known] = &[
+    Known {
+        id: "dbeaver",
+        name: "DBeaver",
+        mac: "DBeaver.app",
+        windows: &[r"DBeaver\dbeaver.exe"],
+        commands: &["dbeaver"],
+    },
+    Known {
+        id: "heidisql",
+        name: "HeidiSQL",
+        mac: "",
+        windows: &[r"HeidiSQL\heidisql.exe"],
+        commands: &[],
+    },
+    Known {
+        id: "querious",
+        name: "Querious",
+        mac: "Querious.app",
+        windows: &[],
+        commands: &[],
+    },
+    Known {
+        id: "sequelace",
+        name: "Sequel Ace",
+        mac: "Sequel Ace.app",
+        windows: &[],
+        commands: &[],
+    },
+    Known {
+        id: "tableplus",
+        name: "TablePlus",
+        mac: "TablePlus.app",
+        windows: &[r"TablePlus\TablePlus.exe"],
+        commands: &[],
+    },
+];
+
 /// An installed browser or editor, for the Settings lists.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -242,7 +281,7 @@ mod tests {
 
     #[test]
     fn ids_are_sorted_and_unique() {
-        for list in [BROWSERS, EDITORS] {
+        for list in [BROWSERS, EDITORS, DB_APPS] {
             let ids: Vec<&str> = list.iter().map(|k| k.id).collect();
             let mut sorted = ids.clone();
             sorted.sort();

@@ -18,6 +18,7 @@ mod error;
 mod hosts;
 mod https;
 mod installer;
+mod kits;
 mod logs;
 mod mail;
 mod packs;
@@ -29,6 +30,7 @@ mod settings;
 mod shell;
 mod sites;
 mod system;
+mod terminal;
 mod translate;
 mod wsl;
 
@@ -128,6 +130,7 @@ pub fn run() {
             devmode::inherit_global_settings();
             app.manage(SettingsState(Mutex::new(settings.clone())));
             app.manage(logs::LogStreams::default());
+            app.manage(terminal::Terminals::default());
             // A missing tray (e.g. a Linux desktop without tray support) must
             // never stop Portside starting: fall back to a normal window.
             if let Err(e) = shell::build_tray(handle) {
@@ -208,6 +211,15 @@ pub fn run() {
             commands::duplicate_site,
             commands::setup_editor_debugging,
             commands::all_snapshots,
+            commands::term_open,
+            commands::term_write,
+            commands::term_resize,
+            commands::term_close,
+            commands::list_kits,
+            commands::delete_kit,
+            commands::save_kit,
+            commands::db_apps,
+            commands::open_db_app,
             commands::set_site_config,
             commands::set_site_browser,
             commands::rename_site,
@@ -229,6 +241,12 @@ pub fn run() {
             {
                 if !has_visible_windows {
                     shell::show_main_window(app);
+                }
+            }
+            if let tauri::RunEvent::Exit = event {
+                // Terminals end with the app.
+                if let Some(t) = app.try_state::<terminal::Terminals>() {
+                    t.close_all();
                 }
             }
             let _ = (app, event);

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { save, open as pickFile } from "@tauri-apps/plugin-dialog";
-  import { api, errorMessage, type Project, type SiteDetails } from "../lib/api";
+  import { api, errorMessage, type InstalledApp, type Project, type SiteDetails } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
   import { copyText } from "../lib/clipboard";
 
@@ -13,6 +13,14 @@
   let importFile = $state<string | null>(null);
   let saveFirst = $state(true);
   let copied = $state<string | null>(null);
+  let dbApps = $state<InstalledApp[]>([]);
+  async function openIn(a: InstalledApp) {
+    try {
+      await api.openDbApp(project.name, a.id);
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
   const busy = $derived(jobs.isBusy(project.name));
   const running = $derived(project.status.toLowerCase().startsWith("running"));
 
@@ -63,6 +71,7 @@
     dialog.showModal();
     try {
       details = await api.siteDetails(project.name);
+      dbApps = await api.dbApps().catch(() => []);
     } catch (e) {
       error = errorMessage(e);
     }
@@ -95,6 +104,13 @@
           {@render value("Database", details.dbName)}
         </dl>
         <p class="muted small">{details.database}. The port can change each time the site starts.</p>
+        {#if dbApps.length}
+          <div class="actions start">
+            {#each dbApps as a (a.id)}
+              <button class="btn" onclick={() => openIn(a)}>Open in {a.name}</button>
+            {/each}
+          </div>
+        {/if}
       {:else if details}
         <p class="muted">Start the site to see how to connect.</p>
       {:else}
@@ -193,6 +209,10 @@
     display: flex;
     gap: var(--ps-space-2);
     justify-content: flex-end;
+  }
+  .actions.start {
+    justify-content: flex-start;
+    flex-wrap: wrap;
   }
   .warn {
     padding: var(--ps-space-2) var(--ps-space-3);
