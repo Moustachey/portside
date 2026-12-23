@@ -296,6 +296,7 @@ mod tests {
         assert!(asset_name("v1.2.1", "riscv64").is_none());
         assert!(asset_name("latest", "x86_64").is_none());
         assert!(docker_host().starts_with("unix://"));
-        assert!(docker_host().ends_with("/.portside-lima/portside/sock/docker.sock"));
+        // Path comparison, so it holds on every OS's separators.
+        assert!(socket().ends_with(".portside-lima/portside/sock/docker.sock"));
     }
 }
