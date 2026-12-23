@@ -248,6 +248,11 @@ pub fn plan_existing(dir: &Path) -> Vec<Step> {
 /// The terminal equivalent, for "Copy as DDEV command". The password, if
 /// any, is replaced so it never ends up on the clipboard by accident.
 pub fn preview(steps: &[Step], secret: Option<&str>) -> String {
+    preview_hiding(steps, secret, "YOUR_PASSWORD")
+}
+
+/// `preview`, with the secret shown as `placeholder`.
+pub fn preview_hiding(steps: &[Step], secret: Option<&str>, placeholder: &str) -> String {
     let dir = steps.iter().find_map(|s| s.cwd.as_ref());
     let cmds: Vec<String> = steps
         .iter()
@@ -257,7 +262,7 @@ pub fn preview(steps: &[Step], secret: Option<&str>) -> String {
                 .iter()
                 .map(|a| {
                     let a = match secret {
-                        Some(sec) if !sec.is_empty() => a.replace(sec, "YOUR_PASSWORD"),
+                        Some(sec) if !sec.is_empty() => a.replace(sec, placeholder),
                         _ => a.clone(),
                     };
                     if a.contains(' ') || a.contains('$') {
@@ -355,6 +360,14 @@ mod keychain {
     pub fn get(_site: &str) -> Option<String> {
         None
     }
+
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn delete(name: &str) {
+        let _ = keyring::Entry::new(SERVICE, name).and_then(|e| e.delete_credential());
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    pub fn delete(_name: &str) {}
 }
 
 impl Logins {
@@ -362,6 +375,31 @@ impl Logins {
         Self {
             path: data_dir.join("site-logins.json"),
         }
+    }
+
+    /// Licence keys from Packs, kept the same way as logins (system
+    /// keychain where there is one), under names like "licence:acf-pro".
+    pub fn licences(data_dir: &Path) -> Self {
+        Self {
+            path: data_dir.join("licence-keys.json"),
+        }
+    }
+
+    /// Forget a saved entry (and its keychain item).
+    pub fn forget(&self, key: &str) -> AppResult<()> {
+        let mut all = self.read();
+        if let Some(stored) = all.remove(key) {
+            if stored.keychain {
+                keychain::delete(key);
+            }
+            std::fs::write(&self.path, serde_json::to_string_pretty(&all)?)?;
+        }
+        Ok(())
+    }
+
+    /// Whether an entry is saved (no keychain access).
+    pub fn has(&self, key: &str) -> bool {
+        self.read().contains_key(key)
     }
 
     fn read(&self) -> BTreeMap<String, StoredLogin> {

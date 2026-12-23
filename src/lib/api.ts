@@ -407,11 +407,19 @@ export interface LibraryItem {
   bytes: number;
   added: number;
 }
+export interface LicenceKey {
+  id: string;
+  label: string;
+  hint: string;
+  /** Only in licenceList: a key is saved on this computer. */
+  saved?: boolean;
+}
 export interface SiteToolsView {
   tools: SiteTool[];
   forms: SiteForm[];
   actions: SiteAction[];
   installs: LibraryInstall[];
+  licences: LicenceKey[];
 }
 
 export interface PhpLimits {
@@ -587,6 +595,11 @@ export const api = {
   backupSite: (name: string, folder: string, stamp: string) =>
     invoke<{ job: JobStarted; files: string; database: string }>("backup_site", { name, folder, stamp }),
   autoBackupNow: () => invoke<number>("auto_backup_now"),
+  licenceList: (kind: string) => invoke<LicenceKey[]>("licence_list", { kind }),
+  licenceSave: (id: string, key: string) => invoke<void>("licence_save", { id, key }),
+  licenceForget: (id: string) => invoke<void>("licence_forget", { id }),
+  licenceApply: (name: string, id: string) => invoke<JobStarted>("licence_apply", { name, id }),
+  siteStatuses: (urls: string[]) => invoke<Record<string, number>>("site_statuses", { urls }),
   setTraySites: (sites: { name: string; running: boolean }[]) => invoke<void>("set_tray_sites", { sites }),
   siteActionRun: (name: string, action: string) => invoke<JobStarted>("site_action_run", { name, action }),
   libraryList: () => invoke<LibraryItem[]>("library_list"),

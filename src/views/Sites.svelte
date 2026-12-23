@@ -98,6 +98,23 @@
     loadExtras();
   });
 
+  // Running sites' home pages are checked now and then, so a site that
+  // answers with an error shows it on its card.
+  let statuses = $state<Record<string, number>>({});
+  async function checkStatuses() {
+    const urls = projects
+      .filter((p) => p.status === "running")
+      .map((p) => p.primary_url || p.httpsurl || p.httpurl)
+      .filter(Boolean);
+    statuses = urls.length ? await api.siteStatuses(urls).catch(() => ({})) : {};
+  }
+  $effect(() => {
+    void projects.map((p) => p.name + p.status).join();
+    checkStatuses();
+    const timer = setInterval(checkStatuses, 60_000);
+    return () => clearInterval(timer);
+  });
+
   let filter = $state("");
   const shown = $derived(
     projects
@@ -232,6 +249,7 @@
             branch={branches[project.name]}
             onNoteChanged={loadExtras}
             pinned={pinned.includes(project.name)}
+            httpStatus={statuses[project.primary_url || project.httpsurl || project.httpurl]}
             onTogglePin={() => onTogglePin?.(project.name)}
           />
         {/each}
@@ -259,6 +277,7 @@
           branch={branches[project.name]}
           onNoteChanged={loadExtras}
           pinned={pinned.includes(project.name)}
+          httpStatus={statuses[project.primary_url || project.httpsurl || project.httpurl]}
           onTogglePin={() => onTogglePin?.(project.name)}
         />
       {/each}

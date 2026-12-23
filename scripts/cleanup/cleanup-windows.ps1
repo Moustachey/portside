@@ -142,7 +142,7 @@ Say "5. Removing settings, data, logs and caches"
 Remove-Path $Roaming
 Remove-Path $Local
 
-# Admin logins Portside saved in Windows Credential Manager.
+# Admin logins and licence keys Portside saved in Windows Credential Manager.
 $creds = cmdkey /list 2>$null | Select-String -Pattern "Target:.*$([regex]::Escape($Id))" | ForEach-Object { ($_ -replace '.*Target:\s*(LegacyGeneric:target=)?', '').Trim() }
 foreach ($c in $creds) {
   Say "  remove saved admin login $c"

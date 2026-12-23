@@ -24,6 +24,8 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Settings export and import (logins aren't included; your folders on each computer are kept).
 - Per-site tools: snapshots, database, site settings (PHP version and limits, web server, Node.js, database version), add-ons, step debugging setup for VS Code, Cursor and PhpStorm, Git (changes, commit, pull, push, link a remote), and an optional terminal.
 - Back up a site to a folder, keep notes on sites, see each site's Git branch, and run a quick action on several sites at once.
+- Site cards show when a running site's home page answers with an error (for example a 500).
+- Licence keys saved once in your system keychain and added to sites, where a Pack supports it.
 - A Library of files you keep (such as downloaded extensions) to install into sites, and one-click actions from Packs.
 - Copy a site from another local development app into DDEV, where a Pack supports that app (the original is never changed).
 - Packs can add lists and tools for existing sites, such as extensions, users and on/off settings.

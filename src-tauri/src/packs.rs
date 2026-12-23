@@ -148,6 +148,10 @@ pub struct Manifest {
     /// downloaded extension) into a site, per DDEV project type.
     #[serde(default)]
     pub library_install: BTreeMap<String, Vec<LibraryInstallDef>>,
+    /// Licence keys the person can save once and add to sites, per DDEV
+    /// project type.
+    #[serde(default)]
+    pub licence_keys: BTreeMap<String, Vec<LicenceKeyDef>>,
     /// Other local development apps to copy sites from.
     #[serde(default)]
     pub import_sources: Vec<ImportSourceDef>,
@@ -203,6 +207,38 @@ pub struct LibraryInstallDef {
     pub args: Vec<String>,
     /// File endings this works for, e.g. [".zip"].
     pub extensions: Vec<String>,
+}
+
+/// A licence key for an extension: saved once (in the system keychain
+/// where there is one), then added to a site with `apply` (`{key}` is the
+/// key; it's hidden in commands Portside shows or logs).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LicenceKeyDef {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+    pub apply: Vec<String>,
+}
+
+/// Licence key definitions from switched-on Packs for a project type.
+pub fn licence_keys(user_dir: Option<&Path>, enabled: &[String], kind: &str) -> Vec<LicenceKeyDef> {
+    list(user_dir, enabled)
+        .into_iter()
+        .filter(|p| p.enabled && p.problems.is_empty())
+        .filter_map(|p| p.manifest)
+        .flat_map(|mut m| m.licence_keys.remove(kind).unwrap_or_default())
+        .collect()
+}
+
+/// A licence key as typed: letters, digits and simple punctuation only.
+pub fn valid_licence(key: &str) -> bool {
+    (4..=200).contains(&key.len())
+        && !key.starts_with('-')
+        && key.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '=' | '+' | '/' | ':')
+        })
 }
 
 /// A site found in another app's folder.
@@ -962,6 +998,19 @@ pub fn check(text: &str, folder: &str) -> (Option<Manifest>, Vec<String>) {
             }
         }
     }
+    for (kind, defs) in &manifest.licence_keys {
+        for d in defs {
+            let uses_key = d.apply.iter().filter(|a| a.contains("{key}")).count() == 1;
+            if !valid_id(&d.id)
+                || !cmd_ok(&d.apply)
+                || !uses_key
+                || d.apply.first().is_some_and(|c| c == "exec")
+                || !run_ddev
+            {
+                problems.push(format!("licenceKeys \"{kind}\" \"{}\": needs an id, an allowed command (not exec) using {{key}} once and \"run-ddev\".", d.id));
+            }
+        }
+    }
     for (kind, defs) in &manifest.library_install {
         for d in defs {
             let ext_ok = !d.extensions.is_empty()
@@ -1182,6 +1231,18 @@ mod tests {
         assert_eq!(debug.current("1\n"), "on");
         assert_eq!(debug.current(""), "off");
         assert!(debug.apply_for("on").contains(&"true".to_string()));
+    }
+
+    #[test]
+    fn licence_keys_are_checked() {
+        let on = vec!["wordpress".to_string()];
+        assert!(licence_keys(None, &on, "wordpress")
+            .iter()
+            .any(|d| d.id == "acf-pro"));
+        assert!(valid_licence("b3JkZXJfaWQ9MTIzNDU2fHR5cGU9ZGV2ZWxvcGVy"));
+        assert!(!valid_licence("abc def"));
+        assert!(!valid_licence("--require=x"));
+        assert!(!valid_licence("$(rm -rf /)"));
     }
 
     #[test]

@@ -2,12 +2,18 @@
   "schemaVersion": 1,
   "id": "laravel",
   "name": "Laravel Pack",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Adds a one-click Laravel starter: a fresh Laravel app, set up and running.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/laravel",
-  "stacks": ["laravel"],
-  "permissions": ["run-ddev", "write-project-files", "network"],
+  "stacks": [
+    "laravel"
+  ],
+  "permissions": [
+    "run-ddev",
+    "write-project-files",
+    "network"
+  ],
   "ddevAddons": [],
   "starters": [
     {
@@ -15,10 +21,105 @@
       "label": "Laravel",
       "description": "A fresh Laravel app, set up for you.",
       "steps": [
-        { "args": ["config", "--project-name={name}", "--project-type=laravel", "--docroot=public"], "doneWhen": ".ddev/config.yaml" },
-        { "args": ["start", "-y"] },
-        { "args": ["composer", "create-project", "laravel/laravel"], "doneWhen": "artisan" }
+        {
+          "args": [
+            "config",
+            "--project-name={name}",
+            "--project-type=laravel",
+            "--docroot=public"
+          ],
+          "doneWhen": ".ddev/config.yaml"
+        },
+        {
+          "args": [
+            "start",
+            "-y"
+          ]
+        },
+        {
+          "args": [
+            "composer",
+            "create-project",
+            "laravel/laravel"
+          ],
+          "doneWhen": "artisan"
+        }
       ]
     }
-  ]
+  ],
+  "siteActions": {
+    "laravel": [
+      {
+        "id": "migrate",
+        "label": "Run migrations",
+        "hint": "Brings the database up to date. A database snapshot is taken first.",
+        "steps": [
+          [
+            "artisan",
+            "migrate",
+            "--force"
+          ]
+        ],
+        "snapshotFirst": true
+      },
+      {
+        "id": "clear-caches",
+        "label": "Clear caches",
+        "hint": "Config, route, view and application caches.",
+        "steps": [
+          [
+            "artisan",
+            "optimize:clear"
+          ]
+        ]
+      },
+      {
+        "id": "seed",
+        "label": "Seed the database",
+        "hint": "Runs the database seeders. A database snapshot is taken first.",
+        "steps": [
+          [
+            "artisan",
+            "db:seed",
+            "--force"
+          ]
+        ],
+        "confirm": "Run the database seeders on this site?",
+        "snapshotFirst": true
+      }
+    ]
+  },
+  "siteTools": {
+    "laravel": [
+      {
+        "id": "routes",
+        "label": "Routes",
+        "hint": "The app's routes, from artisan route:list.",
+        "list": [
+          "artisan",
+          "route:list",
+          "--json"
+        ],
+        "key": "uri",
+        "columns": [
+          {
+            "field": "method",
+            "label": "Method"
+          },
+          {
+            "field": "uri",
+            "label": "Address"
+          },
+          {
+            "field": "name",
+            "label": "Name"
+          },
+          {
+            "field": "action",
+            "label": "Action"
+          }
+        ]
+      }
+    ]
+  }
 }

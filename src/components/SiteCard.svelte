@@ -33,6 +33,7 @@
     onNoteChanged,
     pinned = false,
     onTogglePin,
+    httpStatus = undefined,
   }: {
     project: Project;
     onError: (msg: string) => void;
@@ -46,6 +47,8 @@
     onNoteChanged?: () => void;
     pinned?: boolean;
     onTogglePin?: () => void;
+    /** The site's last HTTP status, when it's running. */
+    httpStatus?: number;
   } = $props();
 
   let editingNote = $state(false);
@@ -144,7 +147,7 @@
     const kind = (project.type ?? "").toLowerCase();
     api
       .siteTools(kind)
-      .then((t) => (packTools = t.tools.length || t.forms.length || t.actions.length || t.installs.length ? t : null))
+      .then((t) => (packTools = t.tools.length || t.forms.length || t.actions.length || t.installs.length || t.licences.length ? t : null))
       .catch(() => (packTools = null));
   });
   let menu = $state<HTMLDivElement>();
@@ -238,6 +241,9 @@
       {/if}
       <h3>{project.name}</h3>
       <StatusBadge status={busy ? "working" : project.status} />
+      {#if running && httpStatus && httpStatus >= 400 && !busy}
+        <span class="http-error" title="The site's home page answered with an error. Open it or check Logs.">Error {httpStatus}</span>
+      {/if}
     </div>
     <span class="type muted">
       {projectTypeLabel(project.type)}{#if branch !== undefined}<span class="branch mono" title="Git branch">{branch || "detached"}</span>{/if}
@@ -473,6 +479,14 @@
   }
   footer {
     margin-top: var(--ps-space-1);
+  }
+  .http-error {
+    font-size: var(--ps-font-size-sm);
+    padding: 0 6px;
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-error-bg);
+    color: var(--ps-error);
+    white-space: nowrap;
   }
   .pin {
     border: 0;

@@ -5,6 +5,7 @@
     api,
     errorMessage,
     type LibraryItem,
+    type LicenceKey,
     type Project,
     type SiteAction,
     type SiteToolsView,
@@ -22,6 +23,8 @@
   const tools = $derived(view.tools);
   const forms = $derived(view.forms);
   let library = $state<LibraryItem[]>([]);
+  let licences = $state<LicenceKey[]>([]);
+  let keyText = $state<Record<string, string>>({});
 
   let dialog: HTMLDialogElement;
   let tab = $state("");
@@ -129,6 +132,44 @@
     }
   }
 
+  async function loadLicences() {
+    try {
+      licences = await api.licenceList((project.type ?? "").toLowerCase());
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
+  async function saveKey(id: string) {
+    error = null;
+    try {
+      await api.licenceSave(id, keyText[id] ?? "");
+      keyText[id] = "";
+      await loadLicences();
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
+  async function forgetKey(l: LicenceKey) {
+    if (!confirm(`Remove the saved ${l.label} key from this computer? Sites that already have it keep it.`)) return;
+    try {
+      await api.licenceForget(l.id);
+      await loadLicences();
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
+  async function applyKey(l: LicenceKey) {
+    error = null;
+    try {
+      jobs.add(await api.licenceApply(project.name, l.id), `Adding the ${l.label} licence to ${project.name}`, { project: project.name });
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
   const fits = (file: string, exts: string[]) => exts.some((x) => file.toLowerCase().endsWith(x.toLowerCase()));
   const size = (b: number) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 
@@ -186,6 +227,7 @@
     dialog.showModal();
     pick(view.actions.length ? "quick" : (tools[0]?.id ?? forms[0]?.id ?? (view.installs.length ? "library" : "")));
     if (view.installs.length) api.libraryList().then((l) => (library = l)).catch(() => {});
+    if (view.licences.length) loadLicences();
     // Refresh the list once a change from here has finished.
     return jobs.whenFinished((job) => {
       if (job.id === waiting) {
@@ -208,6 +250,9 @@
     {#each forms as f (f.id)}
       <button role="tab" aria-selected={tab === f.id} class={{ on: tab === f.id }} onclick={() => pick(f.id)}>{f.label}</button>
     {/each}
+    {#if view.licences.length}
+      <button role="tab" aria-selected={tab === "licences"} class={{ on: tab === "licences" }} onclick={() => pick("licences")}>Licences</button>
+    {/if}
     {#if view.installs.length}
       <button role="tab" aria-selected={tab === "library"} class={{ on: tab === "library" }} onclick={() => pick("library")}>Library</button>
     {/if}
@@ -223,6 +268,40 @@
             {#if a.hint}<span class="muted small">{a.hint}</span>{/if}
           </div>
           <button class="btn" disabled={busy} onclick={() => quick(a)}>Run</button>
+        </li>
+      {/each}
+    </ul>
+  {:else if tab === "licences"}
+    <p class="muted small">
+      Save a licence key once (kept in your system's keychain where there is one), then add it to any site. Keys are never
+      shown in commands or logs.
+    </p>
+    <ul class="quick">
+      {#each licences as l (l.id)}
+        <li>
+          <div>
+            <strong>{l.label}</strong>
+            <span class="muted small">{l.saved ? "Key saved on this computer." : "No key saved yet."} {l.hint}</span>
+            {#if !l.saved}
+              <form class="bar" onsubmit={(e) => (e.preventDefault(), saveKey(l.id))}>
+                <input
+                  class="mono"
+                  type="password"
+                  value={keyText[l.id] ?? ""}
+                  oninput={(e) => (keyText[l.id] = e.currentTarget.value)}
+                  placeholder="Paste your licence key"
+                  aria-label="{l.label} licence key"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button class="btn" type="submit" disabled={!(keyText[l.id] ?? "").trim()}>Save</button>
+              </form>
+            {/if}
+          </div>
+          {#if l.saved}
+            <button class="btn" disabled={busy || !running} onclick={() => applyKey(l)} title={running ? "" : "Start the site first"}>Add to this site</button>
+            <button class="btn btn-ghost" onclick={() => forgetKey(l)}>Remove</button>
+          {/if}
         </li>
       {/each}
     </ul>

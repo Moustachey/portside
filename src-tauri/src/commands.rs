@@ -1570,6 +1570,7 @@ pub struct SiteToolsView {
     forms: Vec<packs::SiteFormDef>,
     actions: Vec<packs::SiteActionDef>,
     installs: Vec<packs::LibraryInstallDef>,
+    licences: Vec<packs::LicenceKeyDef>,
 }
 
 fn tools_for(
@@ -1597,11 +1598,13 @@ pub fn site_tools(
         &current_settings(&state).enabled_packs,
         &kind.to_lowercase(),
     );
+    let licences = licence_defs(&app, &state, &kind)?;
     Ok(SiteToolsView {
         tools,
         forms,
         actions,
         installs,
+        licences,
     })
 }
 
@@ -3457,4 +3460,119 @@ pub fn set_tray_sites(app: AppHandle, sites: Vec<crate::shell::TraySite>) -> App
 #[tauri::command]
 pub async fn auto_backup_now(app: AppHandle) -> AppResult<usize> {
     Ok(crate::autobackup::run_once(&app, true).await)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LicenceView {
+    #[serde(flatten)]
+    def: packs::LicenceKeyDef,
+    /// A key is saved on this computer (the key itself is never sent).
+    saved: bool,
+}
+
+fn licence_defs(
+    app: &AppHandle,
+    state: &State<'_, SettingsState>,
+    kind: &str,
+) -> AppResult<Vec<packs::LicenceKeyDef>> {
+    Ok(packs::licence_keys(
+        Some(&packs_dir(app)?),
+        &current_settings(state).enabled_packs,
+        &kind.to_lowercase(),
+    ))
+}
+
+/// Licence keys Packs offer for a project type, and which are saved.
+#[tauri::command]
+pub fn licence_list(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    kind: String,
+) -> AppResult<Vec<LicenceView>> {
+    let store = Logins::licences(&app.path().app_data_dir()?);
+    Ok(licence_defs(&app, &state, &kind)?
+        .into_iter()
+        .map(|def| LicenceView {
+            saved: store.has(&format!("licence:{}", def.id)),
+            def,
+        })
+        .collect())
+}
+
+/// Save a licence key on this computer (system keychain where there is one).
+#[tauri::command]
+pub fn licence_save(app: AppHandle, id: String, key: String) -> AppResult<()> {
+    let key = key.trim().to_string();
+    if !packs::valid_licence(&key) {
+        return Err(AppError::InvalidSettings(
+            "That doesn't look like a licence key. Paste it exactly as you got it.".into(),
+        ));
+    }
+    if id.is_empty()
+        || id.len() > 40
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err(AppError::InvalidSettings(
+            "That licence isn't known.".into(),
+        ));
+    }
+    Logins::licences(&app.path().app_data_dir()?).save(
+        &format!("licence:{id}"),
+        &SiteLogin {
+            user: id.clone(),
+            password: key,
+        },
+    )?;
+    log::info!("licence key saved: {id}");
+    Ok(())
+}
+
+#[tauri::command]
+pub fn licence_forget(app: AppHandle, id: String) -> AppResult<()> {
+    Logins::licences(&app.path().app_data_dir()?).forget(&format!("licence:{id}"))?;
+    log::info!("licence key removed: {id}");
+    Ok(())
+}
+
+/// Add a saved licence key to a site, the way its Pack says. The key is
+/// hidden in the command shown and logged.
+#[tauri::command]
+pub async fn licence_apply(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    id: String,
+) -> AppResult<JobStarted> {
+    sandbox_allows(&app, &name, "changed")?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let def = licence_defs(&app, &state, &project.project_type)?
+        .into_iter()
+        .find(|d| d.id == id)
+        .ok_or_else(|| {
+            AppError::InvalidSettings("That licence isn't available for this site.".into())
+        })?;
+    let key = Logins::licences(&app.path().app_data_dir()?)
+        .get(&format!("licence:{id}"))
+        .map(|l| l.password)
+        .filter(|k| packs::valid_licence(k))
+        .ok_or_else(|| AppError::InvalidSettings("Save the licence key first.".into()))?;
+    let args: Vec<String> = def.apply.iter().map(|a| a.replace("{key}", &key)).collect();
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let steps = vec![
+        ddev::Step::new(&["start", "-y"]).in_dir(&dir),
+        ddev::Step::new(&refs).in_dir(&dir),
+    ];
+    let shown = sites::preview_hiding(&steps, Some(&key), "LICENCE_KEY");
+    log::info!("{name}: adding licence {id}");
+    ddev::spawn_steps(&app, bin, steps, shown)
+}
+
+/// HTTP status codes for running sites' addresses (only local ones).
+#[tauri::command]
+pub async fn site_statuses(urls: Vec<String>) -> BTreeMap<String, u16> {
+    crate::mail::statuses(urls).await
 }

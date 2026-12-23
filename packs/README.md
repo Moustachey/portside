@@ -39,6 +39,7 @@ Each Pack is a folder with a `pack.json` at its root:
 | `siteSettings` | Optional. Settings for existing sites per DDEV project type, shown in Site settings (see below). |
 | `siteTools` | Optional. Lists with actions for existing sites per DDEV project type, shown under Tools (see below). |
 | `siteActions` | Optional. One-click actions for existing sites per DDEV project type, shown under Tools (see below). |
+| `licenceKeys` | Optional. Licence keys people save once and add to sites, per DDEV project type (see below). |
 | `libraryInstall` | Optional. Ways to install a file from the Library into a site per DDEV project type (see below). |
 | `importSources` | Optional. Other local development apps whose sites can be copied into new DDEV sites (see below). |
 | `siteForms` | Optional. Small forms with a preview for existing sites per DDEV project type, shown under Tools (see below). |
@@ -152,6 +153,17 @@ says which files it works for. Portside copies the file into the site, runs the 
 
 Both need `run-ddev`, and their commands follow the same rules as admin login commands.
 
+### Licence keys
+
+`licenceKeys` lets people save a licence key once (in the system keychain where there is one) and add it to any
+site under Tools > Licences. `apply` uses `{key}` exactly once and can't be `exec`; the key is hidden as
+`LICENCE_KEY` in commands Portside shows or logs. Use a quiet option where the command would print the value.
+
+```json
+"licenceKeys": { "example": [{ "id": "pro-extension", "label": "Pro Extension",
+                               "apply": ["console", "config:set", "PRO_LICENCE", "{key}", "--quiet"] }] }
+```
+
 ### Copy sites from other apps
 
 `importSources` adds "From <label>" to the New site window. Portside looks in `folder` (starting with `~/`, the home
@@ -197,8 +209,9 @@ Where Portside looks:
 
 - **Built-in Packs**: folders here in `packs/`, compiled into the app. Current: `hello` (sample), `laravel` and `wordpress`. Each adds a one-click starter; the `wordpress` Pack also adds an Admin button with one-click login, site settings
   (core version, debug mode, maintenance mode), lists of plugins, themes and users, a tool to replace an address
-  everywhere in the database, copying sites from the Local app, quick actions (update everything, clear caches, refresh permalinks), and
-  installing plugin or theme files from the Library.
+  everywhere in the database, copying sites from the Local app, quick actions (update everything, clear caches, refresh permalinks), installing plugin or theme files from the Library,
+  and licence keys for some commercial plugins. The `laravel` Pack also adds quick actions (migrations, caches,
+  seeding) and a list of routes.
 - **Your own Packs**: `packs/<id>/pack.json` inside Portside's data folder (see Settings > Packs).
 
 Packs are data only: Portside runs their steps itself and never loads code from a Pack into the app. Pack tools appear as lists and forms in the app; Packs never add their own screens or code.

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "wordpress",
   "name": "WordPress Pack",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Adds a one-click WordPress starter (downloaded and installed, with an admin login Portside remembers) and an Admin button that logs you in with one click.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/wordpress",
@@ -613,6 +613,52 @@
         ],
         "extensions": [
           ".zip"
+        ]
+      }
+    ]
+  },
+  "licenceKeys": {
+    "wordpress": [
+      {
+        "id": "acf-pro",
+        "label": "ACF PRO",
+        "hint": "Adds ACF_PRO_LICENSE to wp-config.php.",
+        "apply": [
+          "wp",
+          "config",
+          "set",
+          "ACF_PRO_LICENSE",
+          "{key}",
+          "--type=constant",
+          "--quiet"
+        ]
+      },
+      {
+        "id": "gravity-forms",
+        "label": "Gravity Forms",
+        "hint": "Adds GF_LICENSE_KEY to wp-config.php.",
+        "apply": [
+          "wp",
+          "config",
+          "set",
+          "GF_LICENSE_KEY",
+          "{key}",
+          "--type=constant",
+          "--quiet"
+        ]
+      },
+      {
+        "id": "wp-migrate",
+        "label": "WP Migrate",
+        "hint": "Adds WPMDB_LICENCE to wp-config.php.",
+        "apply": [
+          "wp",
+          "config",
+          "set",
+          "WPMDB_LICENCE",
+          "{key}",
+          "--type=constant",
+          "--quiet"
         ]
       }
     ]

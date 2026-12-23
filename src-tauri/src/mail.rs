@@ -240,6 +240,51 @@ pub async fn clear(base: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// The HTTP status of each site address (only addresses that point at
+/// this computer; others are skipped). Certificates aren't checked: these
+/// are local development sites and only the status code is read.
+pub async fn statuses(urls: Vec<String>) -> std::collections::BTreeMap<String, u16> {
+    let mut out = std::collections::BTreeMap::new();
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    let Ok(http) = reqwest::Client::builder()
+        .no_proxy()
+        .danger_accept_invalid_certs(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(8))
+        .build()
+    else {
+        return out;
+    };
+    let mut set = tokio::task::JoinSet::new();
+    for url in urls.into_iter().take(50) {
+        let Ok(parsed) = reqwest::Url::parse(&url) else {
+            continue;
+        };
+        if !matches!(parsed.scheme(), "http" | "https") {
+            continue;
+        }
+        let host = parsed.host_str().unwrap_or("").to_string();
+        let http = http.clone();
+        set.spawn(async move {
+            if !is_local(&host).await {
+                return None;
+            }
+            let code = http.get(parsed).send().await.ok()?.status().as_u16();
+            Some((url, code))
+        });
+    }
+    while let Some(r) = set.join_next().await {
+        if let Ok(Some((url, code))) = r {
+            out.insert(url, code);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
