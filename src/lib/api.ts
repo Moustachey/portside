@@ -36,6 +36,8 @@ export interface Settings {
   accent: string;
   /** The person's own CSS, applied after Portside's. */
   customCss: string;
+  /** Automatic "before" snapshots kept per site; 0 keeps them all. */
+  keepAutoSnapshots: number;
 }
 
 export interface DiskUse {
@@ -341,6 +343,60 @@ export interface PackSetting {
   current: string;
 }
 
+export interface ToolColumn {
+  field: string;
+  label: string;
+}
+export interface ToolAction {
+  id: string;
+  label: string;
+  args: string[];
+  when?: { field: string; equals?: string; notEquals?: string } | null;
+  confirm: string;
+  login: boolean;
+}
+export interface SiteTool {
+  id: string;
+  label: string;
+  hint: string;
+  key: string;
+  columns: ToolColumn[];
+  actions: ToolAction[];
+  add?: { label: string; placeholder: string; args: string[] } | null;
+}
+export interface SiteForm {
+  id: string;
+  label: string;
+  hint: string;
+  inputs: { id: string; label: string; placeholder: string }[];
+  preview: string[];
+  apply: string[];
+  snapshotFirst: boolean;
+}
+export type ToolRow = Record<string, unknown>;
+
+export interface PhpLimits {
+  memoryLimit: string;
+  uploadMaxFilesize: string;
+  postMaxSize: string;
+  maxExecutionTime: string;
+}
+
+export interface GitChange {
+  path: string;
+  kind: "added" | "changed" | "removed" | "renamed" | "new" | "conflict";
+}
+export interface GitStatus {
+  installed: boolean;
+  repo: boolean;
+  branch: string;
+  upstream: string;
+  ahead: number;
+  behind: number;
+  changes: GitChange[];
+  identity: boolean;
+}
+
 export interface SiteLogin {
   user: string;
   password: string;
@@ -369,7 +425,15 @@ export const api = {
     domain: string | null,
     options: Record<string, string> = {},
     admin: AdminChoice | null = null,
-  ) => invoke<SiteCreated>("create_site", { name, template, parent, domain, options, admin }),
+  ) =>
+    invoke<SiteCreated>("create_site", {
+      name,
+      template,
+      parent,
+      domain,
+      options,
+      admin,
+    }),
   resumeSite: (
     name: string,
     template: SiteTemplate,
@@ -377,7 +441,15 @@ export const api = {
     domain: string | null = null,
     options: Record<string, string> = {},
     email: string | null = null,
-  ) => invoke<JobStarted>("resume_site", { name, template, folder, domain, options, email }),
+  ) =>
+    invoke<JobStarted>("resume_site", {
+      name,
+      template,
+      folder,
+      domain,
+      options,
+      email,
+    }),
   xdebugStatus: (name: string) => invoke<boolean>("xdebug_status", { name }),
   setXdebug: (name: string, on: boolean) => invoke<JobStarted>("set_xdebug", { name, on }),
   addonsInstalled: (name: string) => invoke<AddOn[]>("addons_installed", { name }),
@@ -393,25 +465,34 @@ export const api = {
     domain: string | null,
     parent: string | null,
     kit: string | null = null,
-  ) => invoke<FromFiles>("import_backup", { name, archive, database, domain, parent, kit }),
+  ) =>
+    invoke<FromFiles>("import_backup", {
+      name,
+      archive,
+      database,
+      domain,
+      parent,
+      kit,
+    }),
   termOpen: (name: string, cols: number, rows: number) => invoke<number>("term_open", { name, cols, rows }),
   termWrite: (id: number, data: string) => invoke<void>("term_write", { id, data }),
   termResize: (id: number, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
   termClose: (id: number) => invoke<void>("term_close", { id }),
   listKits: () => invoke<Kit[]>("list_kits"),
   deleteKit: (id: string) => invoke<void>("delete_kit", { id }),
-  saveKit: (name: string, kitName: string, description: string) =>
-    invoke<JobStarted>("save_kit", { name, kitName, description }),
+  saveKit: (name: string, kitName: string, description: string) => invoke<JobStarted>("save_kit", { name, kitName, description }),
   dbApps: () => invoke<InstalledApp[]>("db_apps"),
   openDbApp: (name: string, appId: string) => invoke<void>("open_db_app", { name, appId }),
-  duplicateSite: (name: string, newName: string, domain: string | null) =>
-    invoke<FromFiles>("duplicate_site", { name, newName, domain }),
+  duplicateSite: (name: string, newName: string, domain: string | null) => invoke<FromFiles>("duplicate_site", { name, newName, domain }),
   setupEditorDebugging: (name: string) =>
-    invoke<{ result: "created" | "present" | "manual"; path: string; snippet: string }>("setup_editor_debugging", { name }),
+    invoke<{
+      result: "created" | "present" | "manual";
+      path: string;
+      snippet: string;
+    }>("setup_editor_debugging", { name }),
   allSnapshots: () => invoke<(Snapshot & { site: string })[]>("all_snapshots"),
   packSiteSettings: (name: string) => invoke<PackSetting[]>("pack_site_settings", { name }),
-  applyPackSetting: (name: string, id: string, value: string) =>
-    invoke<JobStarted>("apply_pack_setting", { name, id, value }),
+  applyPackSetting: (name: string, id: string, value: string) => invoke<JobStarted>("apply_pack_setting", { name, id, value }),
   listStarters: () => invoke<StarterInfo[]>("list_starters"),
   adminLinks: () => invoke<Record<string, string>>("admin_links"),
   addExistingSite: (folder: string) => invoke<JobStarted>("add_existing_site", { folder }),
@@ -423,7 +504,12 @@ export const api = {
   stopLogs: (streamId: number) => invoke<void>("stop_logs", { streamId }),
   removeSite: (name: string, keepBackup: boolean) => invoke<JobStarted>("remove_site", { name, keepBackup }),
   renameSite: (name: string, newName: string, folder: string, snapshot?: string) =>
-    invoke<JobStarted & { snapshot: string }>("rename_site", { name, newName, folder, snapshot: snapshot ?? null }),
+    invoke<JobStarted & { snapshot: string }>("rename_site", {
+      name,
+      newName,
+      folder,
+      snapshot: snapshot ?? null,
+    }),
   installedApps: () => invoke<{ browsers: InstalledApp[]; editors: InstalledApp[] }>("installed_apps"),
   openSiteUrl: (url: string, site?: string) => invoke<void>("open_site_url", { url, site: site ?? null }),
   resources: () => invoke<Resources>("resources"),
@@ -434,17 +520,43 @@ export const api = {
   deleteSnapshot: (name: string, snapshot: string) => invoke<number>("delete_snapshot", { name, snapshot }),
   setSnapshotNote: (name: string, snapshot: string, note: string) => invoke<void>("set_snapshot_note", { name, snapshot, note }),
   exportDatabase: (name: string, file: string) => invoke<JobStarted>("export_database", { name, file }),
-  importDatabase: (name: string, file: string, saveFirst: boolean) =>
-    invoke<JobStarted>("import_database", { name, file, saveFirst }),
+  importDatabase: (name: string, file: string, saveFirst: boolean) => invoke<JobStarted>("import_database", { name, file, saveFirst }),
   siteConfigChoices: () =>
-    invoke<{ phpVersions: string[]; webservers: string[]; nodeVersions: string[] }>("site_config_choices"),
+    invoke<{
+      phpVersions: string[];
+      webservers: string[];
+      nodeVersions: string[];
+    }>("site_config_choices"),
   siteConfig: (name: string) => invoke<SiteConfig>("site_config", { name }),
   setSiteConfig: (name: string, config: SiteConfig) => invoke<JobStarted>("set_site_config", { name, config }),
   siteDetails: (name: string) => invoke<SiteDetails>("site_details", { name }),
   setSiteBrowser: (name: string, browser: string | null) => invoke<Settings>("set_site_browser", { name, browser }),
   openInEditor: (name: string) => invoke<void>("open_in_editor", { name }),
   adminLoginTypes: () => invoke<string[]>("admin_login_types"),
-  adminLogin: (name: string) => invoke<string>("admin_login", { name }),
+  /** Log in as the saved admin, or as `user` ("Log in as"). */
+  adminLogin: (name: string, user?: string) => invoke<string>("admin_login", { name, user: user ?? null }),
+  siteTools: (kind: string) => invoke<{ tools: SiteTool[]; forms: SiteForm[] }>("site_tools", { kind }),
+  siteToolRows: (name: string, tool: string) => invoke<ToolRow[]>("site_tool_rows", { name, tool }),
+  siteToolRun: (name: string, tool: string, action: string, row: ToolRow | null, input: string | null) =>
+    invoke<JobStarted>("site_tool_run", { name, tool, action, row, input }),
+  siteFormPreview: (name: string, form: string, values: Record<string, string>) =>
+    invoke<string>("site_form_preview", { name, form, values }),
+  siteFormApply: (name: string, form: string, values: Record<string, string>) =>
+    invoke<JobStarted>("site_form_apply", { name, form, values }),
+  phpLimits: (name: string) => invoke<PhpLimits>("php_limits", { name }),
+  setPhpLimits: (name: string, limits: PhpLimits) => invoke<JobStarted | null>("set_php_limits", { name, limits }),
+  gitStatus: (name: string) => invoke<GitStatus>("git_status", { name }),
+  gitDiff: (name: string, path: string) => invoke<string>("git_diff", { name, path }),
+  gitCommit: (name: string, message: string, paths: string[], authorName?: string, authorEmail?: string) =>
+    invoke<void>("git_commit", {
+      name,
+      message,
+      paths,
+      authorName: authorName || null,
+      authorEmail: authorEmail || null,
+    }),
+  gitSync: (name: string, push: boolean) => invoke<string>("git_sync", { name, push }),
+  gitInit: (name: string) => invoke<void>("git_init", { name }),
   mailList: (name: string) => invoke<Inbox>("mail_list", { name }),
   mailMessage: (name: string, id: string) => invoke<MailMessage>("mail_message", { name, id }),
   mailClear: (name: string) => invoke<void>("mail_clear", { name }),
@@ -456,7 +568,9 @@ export const api = {
   cancelJob: (jobId: number) => invoke<boolean>("cancel_job", { jobId }),
   scanFolder: (folder: string) => invoke<ScanResult>("scan_folder", { folder }),
   registerSites: (sites: FoundSite[]) =>
-    invoke<{ added: string[]; skipped: [string, string][] }>("register_sites", { sites }),
+    invoke<{ added: string[]; skipped: [string, string][] }>("register_sites", {
+      sites,
+    }),
   builtinEngineOff: (remove: boolean) => invoke<string>("builtin_engine_off", { remove }),
   syncWatchedFolders: () => invoke<{ added: string[]; removed: string[] }>("sync_watched_folders"),
   runDoctor: () => invoke<Check[]>("run_doctor"),
@@ -465,10 +579,8 @@ export const api = {
   setPackEnabled: (id: string, enabled: boolean) => invoke<PackEntry[]>("set_pack_enabled", { id, enabled }),
   openPacksFolder: () => invoke<void>("open_packs_folder"),
   listProjects: () => invoke<Project[]>("list_projects"),
-  runAction: (action: Action, project?: string) =>
-    invoke<JobStarted>("run_action", { action, project: project ?? null }),
-  commandPreview: (action: Action, project?: string) =>
-    invoke<string>("command_preview", { action, project: project ?? null }),
+  runAction: (action: Action, project?: string) => invoke<JobStarted>("run_action", { action, project: project ?? null }),
+  commandPreview: (action: Action, project?: string) => invoke<string>("command_preview", { action, project: project ?? null }),
   openProjectFolder: (name: string) => invoke<void>("open_project_folder", { name }),
 };
 

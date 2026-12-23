@@ -286,6 +286,24 @@
   </section>
 
   <section class="card pad">
+    <h2>Snapshots</h2>
+    <label class="field">
+      <span class="muted">Automatic snapshots to keep per site</span>
+      <select
+        value={String(settings.keepAutoSnapshots ?? 0)}
+        onchange={(e) => update({ keepAutoSnapshots: Number(e.currentTarget.value) })}
+      >
+        <option value="0">Keep them all</option>
+        {#each [1, 3, 5, 10, 20] as n (n)}<option value={String(n)}>The newest {n}</option>{/each}
+      </select>
+    </label>
+    <p class="hint muted">
+      Portside takes a snapshot of the database before a restore, an import or a bigger change. When a new one is taken,
+      older automatic ones past this number are deleted. Snapshots you take yourself are never deleted.
+    </p>
+  </section>
+
+  <section class="card pad">
     <h2>Browser and editor</h2>
     <div class="pair">
       <label class="field">
@@ -483,7 +501,10 @@
 
   <section class="card pad">
     <h2>Backup</h2>
-    <p class="muted">Save your Portside settings to a file, or load them on another computer.</p>
+    <p class="muted">
+      Save your Portside settings to a file, or load them on another computer. Logins aren't included, and loading keeps
+      this computer's folders and DDEV location.
+    </p>
     <p class="row">
       <button class="btn" onclick={exportSettings}>Export settings…</button>
       <button class="btn" onclick={importSettings}>Import settings…</button>

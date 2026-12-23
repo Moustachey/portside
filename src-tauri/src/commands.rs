@@ -95,7 +95,8 @@ pub fn import_settings(
     state: State<SettingsState>,
     path: String,
 ) -> AppResult<Settings> {
-    let imported = settings::import_from(&PathBuf::from(path))?;
+    let imported =
+        settings::import_from(&PathBuf::from(path))?.imported_onto(&current_settings(&state));
     update_settings(app, state, imported)
 }
 
@@ -459,6 +460,35 @@ fn ddev_path(bin: &std::path::Path, file: &str) -> AppResult<String> {
     }
 }
 
+/// Make room for a new automatic snapshot: delete this site's oldest
+/// "before" snapshots past the kept number (0 keeps them all). Only for
+/// sites whose snapshots Portside may delete.
+fn prune_auto_snapshots(
+    app: &AppHandle,
+    state: &State<'_, SettingsState>,
+    name: &str,
+    dir: &std::path::Path,
+) {
+    let keep = current_settings(state).keep_auto_snapshots as usize;
+    if keep == 0 || sandbox_allows(app, name, "pruned").is_err() {
+        return;
+    }
+    let Ok(data) = app.path().app_data_dir() else {
+        return;
+    };
+    let notes = crate::dbtools::Notes::new(&data);
+    let list = crate::dbtools::list(dir, &notes);
+    for snap in crate::dbtools::auto_to_prune(&list, keep.saturating_sub(1)) {
+        match crate::dbtools::delete(dir, &snap) {
+            Ok(_) => {
+                notes.set(dir, &snap, "").ok();
+                log::info!("removed old automatic snapshot {snap} of {name}");
+            }
+            Err(e) => log::warn!("couldn't remove {snap}: {e}"),
+        }
+    }
+}
+
 fn start_job(app: &AppHandle, bin: PathBuf, steps: Vec<ddev::Step>) -> AppResult<JobStarted> {
     let preview = sites::preview(&steps, None);
     ddev::spawn_steps(app, bin, steps, preview)
@@ -531,6 +561,9 @@ pub async fn restore_snapshot(
     sandbox_allows(&app, &name, "restored")?;
     let bin = ddev_binary(&state)?;
     let (_, dir) = site_folder(&bin, &name).await?;
+    if save_first {
+        prune_auto_snapshots(&app, &state, &name, &dir);
+    }
     let first = save_first.then(|| format!("{name}_before-restore_{}", crate::dbtools::now_secs()));
     log::info!("restoring {snapshot} into {name}");
     start_job(
@@ -608,6 +641,9 @@ pub async fn import_database(
     let bin = ddev_binary(&state)?;
     let (_, dir) = site_folder(&bin, &name).await?;
     let source = ddev_path(&bin, &file)?;
+    if save_first {
+        prune_auto_snapshots(&app, &state, &name, &dir);
+    }
     let first = save_first.then(|| format!("{name}_before-import_{}", crate::dbtools::now_secs()));
     log::info!("importing a database into {name}");
     start_job(
@@ -752,13 +788,7 @@ pub async fn pack_site_settings(
                 .output();
             if let Ok(Ok(o)) = tokio::time::timeout(std::time::Duration::from_secs(30), run).await {
                 if o.status.success() {
-                    current = crate::process::decode(&o.stdout)
-                        .trim()
-                        .lines()
-                        .last()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
+                    current = d.current(&crate::process::decode(&o.stdout));
                 }
             }
         }
@@ -800,14 +830,7 @@ pub async fn apply_pack_setting(
             "Pick a value from the list.".into(),
         ));
     }
-    let args: Vec<String> = if value == "latest" && !def.apply_latest.is_empty() {
-        def.apply_latest.clone()
-    } else {
-        def.apply
-            .iter()
-            .map(|a| a.replace("{value}", &value))
-            .collect()
-    };
+    let args = def.apply_for(&value);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let steps = vec![
         ddev::Step::new(&["start", "-y"]).in_dir(&dir),
@@ -1469,6 +1492,223 @@ pub fn list_subfolders(parent: String) -> Vec<String> {
     out.sort_by_key(|n| n.to_lowercase());
     out.truncate(60);
     out
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteToolsView {
+    tools: Vec<packs::SiteToolDef>,
+    forms: Vec<packs::SiteFormDef>,
+}
+
+fn tools_for(
+    app: &AppHandle,
+    state: &State<'_, SettingsState>,
+    kind: &str,
+) -> AppResult<(Vec<packs::SiteToolDef>, Vec<packs::SiteFormDef>)> {
+    Ok(packs::site_tools(
+        Some(&packs_dir(app)?),
+        &current_settings(state).enabled_packs,
+        &kind.to_lowercase(),
+    ))
+}
+
+/// Lists and forms switched-on Packs offer for a DDEV project type.
+#[tauri::command]
+pub fn site_tools(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    kind: String,
+) -> AppResult<SiteToolsView> {
+    let (tools, forms) = tools_for(&app, &state, &kind)?;
+    Ok(SiteToolsView { tools, forms })
+}
+
+async fn run_in_site(
+    bin: &std::path::Path,
+    dir: &std::path::Path,
+    args: &[String],
+    secs: u64,
+) -> AppResult<String> {
+    let run = crate::process::ddev_command(bin, Some(dir))
+        .args(args)
+        .output();
+    match tokio::time::timeout(std::time::Duration::from_secs(secs), run).await {
+        Ok(Ok(o)) if o.status.success() => Ok(crate::process::decode(&o.stdout)),
+        Ok(Ok(o)) => {
+            let err = crate::process::decode(&o.stderr);
+            log::warn!("{}: {}", args.join(" "), err.trim());
+            Err(AppError::Fix(ddev::first_line(&err)))
+        }
+        Ok(Err(e)) => Err(AppError::Io(e)),
+        Err(_) => Err(AppError::Fix(
+            "That took too long. Make sure the site is running, then try again.".into(),
+        )),
+    }
+}
+
+/// The rows of a Pack list (the site must be running).
+#[tauri::command]
+pub async fn site_tool_rows(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    tool: String,
+) -> AppResult<Vec<serde_json::Map<String, serde_json::Value>>> {
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    if !project.status.to_lowercase().starts_with("running") {
+        return Err(AppError::Fix("Start the site to see this.".into()));
+    }
+    let (tools, _) = tools_for(&app, &state, &project.project_type)?;
+    let def = tools.into_iter().find(|t| t.id == tool).ok_or_else(|| {
+        AppError::InvalidSettings("That list isn't available for this site.".into())
+    })?;
+    let out = run_in_site(&bin, &dir, &def.list, 90).await?;
+    let start = out.find('[').unwrap_or(0);
+    let rows: Vec<serde_json::Value> = serde_json::from_str(out[start..].trim())
+        .map_err(|_| AppError::UnexpectedOutput(def.label.clone()))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| match r {
+            serde_json::Value::Object(m) => Some(m),
+            _ => None,
+        })
+        .collect())
+}
+
+fn row_values(
+    row: &serde_json::Map<String, serde_json::Value>,
+) -> std::collections::BTreeMap<String, String> {
+    row.iter()
+        .map(|(k, v)| {
+            let text = match v {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            (format!("row.{k}"), text)
+        })
+        .collect()
+}
+
+/// Run a row action from a Pack list (or add an item with `input`).
+#[tauri::command]
+pub async fn site_tool_run(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    tool: String,
+    action: String,
+    row: Option<serde_json::Map<String, serde_json::Value>>,
+    input: Option<String>,
+) -> AppResult<JobStarted> {
+    sandbox_allows(&app, &name, "changed")?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let (tools, _) = tools_for(&app, &state, &project.project_type)?;
+    let def = tools.into_iter().find(|t| t.id == tool).ok_or_else(|| {
+        AppError::InvalidSettings("That list isn't available for this site.".into())
+    })?;
+    let (args, values) = if action == "add" {
+        let add = def
+            .add
+            .ok_or_else(|| AppError::InvalidSettings("Nothing can be added here.".into()))?;
+        let mut v = std::collections::BTreeMap::new();
+        v.insert(
+            "input".to_string(),
+            input.unwrap_or_default().trim().to_string(),
+        );
+        (add.args, v)
+    } else {
+        let act = def
+            .actions
+            .into_iter()
+            .find(|a| a.id == action && !a.login)
+            .ok_or_else(|| AppError::InvalidSettings("That action isn't available.".into()))?;
+        (act.args, row_values(&row.unwrap_or_default()))
+    };
+    let args = packs::fill_args(&args, &values).map_err(AppError::InvalidSettings)?;
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    log::info!("{name}: {}", args.join(" "));
+    start_job(&app, bin, vec![ddev::Step::new(&refs).in_dir(&dir)])
+}
+
+fn form_args(
+    def: &packs::SiteFormDef,
+    args: &[String],
+    values: &std::collections::BTreeMap<String, String>,
+) -> AppResult<Vec<String>> {
+    let clean: std::collections::BTreeMap<String, String> = def
+        .inputs
+        .iter()
+        .map(|i| {
+            (
+                i.id.clone(),
+                values
+                    .get(&i.id)
+                    .map(|v| v.trim().to_string())
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    packs::fill_args(args, &clean).map_err(AppError::InvalidSettings)
+}
+
+async fn find_form(
+    app: &AppHandle,
+    state: &State<'_, SettingsState>,
+    name: &str,
+    form: &str,
+) -> AppResult<(PathBuf, PathBuf, packs::SiteFormDef)> {
+    let bin = ddev_binary(state)?;
+    let (project, dir) = site_folder(&bin, name).await?;
+    let (_, forms) = tools_for(app, state, &project.project_type)?;
+    let def = forms
+        .into_iter()
+        .find(|f| f.id == form)
+        .ok_or_else(|| AppError::InvalidSettings("That isn't available for this site.".into()))?;
+    Ok((bin, dir, def))
+}
+
+/// A Pack form's dry run: what would change.
+#[tauri::command]
+pub async fn site_form_preview(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    form: String,
+    values: std::collections::BTreeMap<String, String>,
+) -> AppResult<String> {
+    let (bin, dir, def) = find_form(&app, &state, &name, &form).await?;
+    if def.preview.is_empty() {
+        return Ok(String::new());
+    }
+    let args = form_args(&def, &def.preview, &values)?;
+    run_in_site(&bin, &dir, &args, 180).await
+}
+
+/// Apply a Pack form, after a database snapshot when the form asks.
+#[tauri::command]
+pub async fn site_form_apply(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    form: String,
+    values: std::collections::BTreeMap<String, String>,
+) -> AppResult<JobStarted> {
+    sandbox_allows(&app, &name, "changed")?;
+    let (bin, dir, def) = find_form(&app, &state, &name, &form).await?;
+    let args = form_args(&def, &def.apply, &values)?;
+    let mut steps = vec![ddev::Step::new(&["start", "-y"]).in_dir(&dir)];
+    if def.snapshot_first {
+        prune_auto_snapshots(&app, &state, &name, &dir);
+        let snap = format!("{name}_before-{}_{}", def.id, crate::dbtools::now_secs());
+        steps.push(ddev::Step::new(&["snapshot", &format!("--name={snap}")]).in_dir(&dir));
+    }
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    steps.push(ddev::Step::new(&refs).in_dir(&dir));
+    log::info!("{name}: {}", def.id);
+    start_job(&app, bin, steps)
 }
 
 fn packs_dir(app: &AppHandle) -> AppResult<PathBuf> {
@@ -2262,6 +2502,7 @@ pub async fn admin_login(
     app: AppHandle,
     state: State<'_, SettingsState>,
     name: String,
+    user: Option<String>,
 ) -> AppResult<String> {
     let data = app.path().app_data_dir()?;
     let manual = "Use the Password button and log in yourself.";
@@ -2302,14 +2543,21 @@ pub async fn admin_login(
             log::info!("added the admin login helper to {name}: {target}");
         }
     }
+    // "Log in as" another user, or the saved admin.
+    let who = match user {
+        Some(u) if packs::safe_arg(&u) => u,
+        Some(_) => {
+            return Err(AppError::InvalidSettings(
+                "That user name can't be used.".into(),
+            ))
+        }
+        None => login.user.clone(),
+    };
     let (token, hash) = login_token()?;
     let args: Vec<String> = helper
         .args
         .iter()
-        .map(|a| {
-            a.replace("{user}", &login.user)
-                .replace("{tokenHash}", &hash)
-        })
+        .map(|a| a.replace("{user}", &who).replace("{tokenHash}", &hash))
         .collect();
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(90),
@@ -2429,4 +2677,227 @@ mod tests {
         );
         assert_eq!(sandbox_args(v(&["list", "-j"]), &own), v(&["list", "-j"]));
     }
+}
+
+/// The site's PHP limits (from .ddev/php/portside.ini).
+#[tauri::command]
+pub async fn php_limits(
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<crate::dbtools::PhpLimits> {
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    Ok(crate::dbtools::PhpLimits::read(&dir))
+}
+
+/// Save PHP limits, then restart the site if it's running. Returns no job
+/// when the site is stopped (the limits apply at its next start).
+#[tauri::command]
+pub async fn set_php_limits(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    limits: crate::dbtools::PhpLimits,
+) -> AppResult<Option<JobStarted>> {
+    let limits = crate::dbtools::PhpLimits {
+        memory_limit: limits.memory_limit.trim().to_string(),
+        upload_max_filesize: limits.upload_max_filesize.trim().to_string(),
+        post_max_size: limits.post_max_size.trim().to_string(),
+        max_execution_time: limits.max_execution_time.trim().to_string(),
+    };
+    if let Some(problem) = limits.problem() {
+        return Err(AppError::InvalidSettings(problem));
+    }
+    sandbox_allows(&app, &name, "reconfigured")?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    limits.write(&dir)?;
+    log::info!("{name}: PHP limits saved");
+    if project.status.to_lowercase().starts_with("running") {
+        return start_job(&app, bin, vec![ddev::Step::new(&["restart"]).in_dir(&dir)]).map(Some);
+    }
+    Ok(None)
+}
+
+fn git_bin() -> AppResult<PathBuf> {
+    crate::git::binary()
+        .ok_or_else(|| AppError::Fix("Git isn't installed on this computer.".into()))
+}
+
+/// Git status for a site's folder.
+#[tauri::command]
+pub async fn git_status(
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<crate::git::Status> {
+    let Some(git) = crate::git::binary() else {
+        return Ok(crate::git::Status::default());
+    };
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    if crate::git::run(&git, &dir, &["rev-parse", "--show-toplevel"], 15)
+        .await
+        .is_err()
+    {
+        return Ok(crate::git::Status {
+            installed: true,
+            ..Default::default()
+        });
+    }
+    let out = crate::git::run(
+        &git,
+        &dir,
+        &[
+            "status",
+            "--porcelain=v1",
+            "--branch",
+            "-z",
+            "--untracked-files=all",
+        ],
+        30,
+    )
+    .await?;
+    let mut status = crate::git::parse_status(&out);
+    status.identity = crate::git::run(&git, &dir, &["config", "user.email"], 10)
+        .await
+        .is_ok_and(|e| !e.trim().is_empty());
+    Ok(status)
+}
+
+/// The changes in one file, as a diff (new files show in full).
+#[tauri::command]
+pub async fn git_diff(
+    state: State<'_, SettingsState>,
+    name: String,
+    path: String,
+) -> AppResult<String> {
+    if !crate::git::safe_path(&path) {
+        return Err(AppError::InvalidSettings(
+            "That file can't be shown.".into(),
+        ));
+    }
+    let git = git_bin()?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let diff = crate::git::run(
+        &git,
+        &dir,
+        &["diff", "HEAD", "--no-ext-diff", "--", &path],
+        30,
+    )
+    .await
+    .unwrap_or_default();
+    if !diff.trim().is_empty() {
+        return Ok(diff.chars().take(200_000).collect());
+    }
+    // New (untracked) file: show it as added.
+    let full = dir.join(&path);
+    let text = std::fs::read(&full)
+        .map(|b| crate::process::decode(&b))
+        .unwrap_or_default();
+    Ok(text
+        .lines()
+        .take(2000)
+        .map(|l| format!("+{l}"))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+/// Commit all changes (or only `paths`). `name`/`email` are used for this
+/// commit only when Git has none, and never saved.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn git_commit(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    message: String,
+    paths: Vec<String>,
+    author_name: Option<String>,
+    author_email: Option<String>,
+) -> AppResult<()> {
+    let message = message.trim();
+    if message.is_empty() || message.len() > 5000 {
+        return Err(AppError::InvalidSettings(
+            "Write a short message about what changed.".into(),
+        ));
+    }
+    if paths.iter().any(|p| !crate::git::safe_path(p)) {
+        return Err(AppError::InvalidSettings(
+            "Some of those files can't be committed.".into(),
+        ));
+    }
+    sandbox_allows(&app, &name, "changed")?;
+    let git = git_bin()?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let mut add: Vec<&str> = vec!["add", "-A", "--"];
+    add.extend(paths.iter().map(String::as_str));
+    crate::git::run(&git, &dir, &add, 60).await?;
+    let mut args: Vec<String> = Vec::new();
+    for (key, v) in [("user.name", &author_name), ("user.email", &author_email)] {
+        if let Some(v) = v.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            if !crate::git::safe_identity(v) {
+                return Err(AppError::InvalidSettings(
+                    "That name or email can't be used.".into(),
+                ));
+            }
+            args.push("-c".into());
+            args.push(format!("{key}={v}"));
+        }
+    }
+    args.extend([
+        "commit".into(),
+        "-m".into(),
+        message.to_string(),
+        "--".into(),
+    ]);
+    args.extend(paths.iter().cloned());
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    crate::git::run(&git, &dir, &refs, 60).await?;
+    log::info!("{name}: git commit");
+    Ok(())
+}
+
+/// Pull (fast-forward only) or push the current branch.
+#[tauri::command]
+pub async fn git_sync(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    push: bool,
+) -> AppResult<String> {
+    sandbox_allows(&app, &name, "changed")?;
+    let git = git_bin()?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let args: &[&str] = if push {
+        &["push"]
+    } else {
+        &["pull", "--ff-only"]
+    };
+    let out = crate::git::run(&git, &dir, args, 120).await?;
+    log::info!("{name}: git {}", args[0]);
+    Ok(ddev::first_line(&out))
+}
+
+/// Start a repository in the site's folder, with a small .gitignore if it
+/// has none. Nothing is committed.
+#[tauri::command]
+pub async fn git_init(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<()> {
+    sandbox_allows(&app, &name, "changed")?;
+    let git = git_bin()?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    crate::git::run(&git, &dir, &["init"], 30).await?;
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        std::fs::write(ignore, crate::git::GITIGNORE)?;
+    }
+    log::info!("{name}: git init");
+    Ok(())
 }

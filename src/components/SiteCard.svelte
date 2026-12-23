@@ -1,6 +1,6 @@
 <script lang="ts">
   import { copyText } from "../lib/clipboard";
-  import { api, errorMessage, type Action, type Project, type SiteLogin } from "../lib/api";
+  import { api, errorMessage, type Action, type Project, type SiteForm, type SiteLogin, type SiteTool } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
   import StatusBadge from "./StatusBadge.svelte";
   import CopyCommand from "./CopyCommand.svelte";
@@ -15,6 +15,8 @@
   import AddonsDialog from "./AddonsDialog.svelte";
   import DuplicateDialog from "./DuplicateDialog.svelte";
   import SaveKitDialog from "./SaveKitDialog.svelte";
+  import SiteToolsDialog from "./SiteToolsDialog.svelte";
+  import GitDialog from "./GitDialog.svelte";
   import { tick } from "svelte";
   import { projectTypeLabel } from "../lib/labels";
   import { ui } from "../lib/mode.svelte";
@@ -94,6 +96,17 @@
   let showDuplicate = $state(false);
   let showTerminal = $state(false);
   let showKit = $state(false);
+  let showGit = $state(false);
+  let showTools = $state(false);
+  // Lists and forms from switched-on Packs for this kind of site.
+  let packTools = $state<{ tools: SiteTool[]; forms: SiteForm[] } | null>(null);
+  $effect(() => {
+    const kind = (project.type ?? "").toLowerCase();
+    api
+      .siteTools(kind)
+      .then((t) => (packTools = t.tools.length || t.forms.length ? t : null))
+      .catch(() => (packTools = null));
+  });
   let menu = $state<HTMLDivElement>();
   let moreButton = $state<HTMLButtonElement>();
 
@@ -236,6 +249,10 @@
           <button role="menuitem" onclick={() => choose(() => (showDatabase = true))}>Database…</button>
           <button role="menuitem" onclick={() => choose(() => (showSettings = true))} disabled={busy}>Site settings…</button>
           <button role="menuitem" onclick={() => choose(() => (showAddons = true))}>Add-ons…</button>
+          {#if packTools}
+            <button role="menuitem" onclick={() => choose(() => (showTools = true))}>Tools…</button>
+          {/if}
+          <button role="menuitem" onclick={() => choose(() => (showGit = true))}>Git…</button>
           <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
           <button role="menuitem" onclick={() => choose(() => (showTerminal = true))} disabled={!running}>Terminal…</button>
           <button role="menuitem" onclick={() => choose(() => (showDuplicate = true))} disabled={busy}>Copy site…</button>
@@ -265,6 +282,18 @@
     {#await import("./TerminalDialog.svelte") then m}
       <m.default {project} onClose={() => (showTerminal = false)} />
     {/await}
+  {/if}
+  {#if showTools && packTools}
+    <SiteToolsDialog
+      {project}
+      tools={packTools.tools}
+      forms={packTools.forms}
+      canLogin={loginTypes.includes((project.type ?? "").toLowerCase())}
+      onClose={() => (showTools = false)}
+    />
+  {/if}
+  {#if showGit}
+    <GitDialog {project} onClose={() => (showGit = false)} />
   {/if}
   {#if showKit}
     <SaveKitDialog {project} onClose={() => (showKit = false)} />

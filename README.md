@@ -20,7 +20,9 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Menu bar (macOS) / system tray (Windows, Linux) icon with quick actions.
 - Show or hide Portside in the menu bar/tray and in the Dock/taskbar.
 - Light / dark theme that follows your computer by default.
-- Settings export and import.
+- Settings export and import (logins aren't included; your folders on each computer are kept).
+- Per-site tools: snapshots, database, site settings (PHP version and limits, web server, Node.js), add-ons, Git (changes, commit, pull, push), and an optional terminal.
+- Packs can add lists and tools for existing sites, such as extensions, users and on/off settings.
 - Automatic updates from GitHub Releases.
 
 Portside can install or repair DDEV for you (no password or terminal). For now a Docker provider needs to be installed already; first-run setup will handle that too.

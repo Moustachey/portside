@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorMessage, type PackSetting, type Project, type SiteConfig } from "../lib/api";
+  import { api, errorMessage, type PackSetting, type PhpLimits, type Project, type SiteConfig } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
 
   let { project, onClose }: { project: Project; onClose: () => void } = $props();
@@ -19,6 +19,33 @@
   let packPick = $state<Record<string, string>>({});
   let xdebug = $state<boolean | null>(null);
   let debugNote = $state<{ text: string; snippet?: string } | null>(null);
+  let limits = $state<PhpLimits | null>(null);
+  let limitsSaved = $state("");
+  let limitsNote = $state<string | null>(null);
+  const limitFields: { key: keyof PhpLimits; label: string; placeholder: string }[] = [
+    { key: "memoryLimit", label: "Memory limit", placeholder: "for example 512M" },
+    { key: "uploadMaxFilesize", label: "Largest upload", placeholder: "for example 64M" },
+    { key: "postMaxSize", label: "Largest form post", placeholder: "for example 64M" },
+    { key: "maxExecutionTime", label: "Time limit (seconds)", placeholder: "for example 300" },
+  ];
+  const limitsChanged = $derived(!!limits && JSON.stringify(limits) !== limitsSaved);
+
+  async function saveLimits() {
+    if (!limits) return;
+    error = null;
+    try {
+      const job = await api.setPhpLimits(project.name, limits);
+      limitsSaved = JSON.stringify(limits);
+      if (job) {
+        jobs.add(job, `Updating the PHP limits of ${project.name}`, { project: project.name });
+        dialog.close();
+      } else {
+        limitsNote = "Saved. They apply when the site starts.";
+      }
+    } catch (err) {
+      error = errorMessage(err);
+    }
+  }
 
   async function setupDebugging() {
     try {
@@ -78,6 +105,8 @@
       env = cfg.env.join("\n");
       packSettings = await api.packSiteSettings(project.name).catch(() => []);
       xdebug = await api.xdebugStatus(project.name).catch(() => null);
+      limits = await api.phpLimits(project.name).catch(() => null);
+      limitsSaved = JSON.stringify(limits);
     } catch (e) {
       error = errorMessage(e);
     }
@@ -176,6 +205,24 @@
         {/if}
       </div>
 
+      {#if limits}
+        <fieldset class="field limits">
+          <legend>PHP limits <span class="muted small">(empty: PHP's default)</span></legend>
+          <div class="grid two">
+            {#each limitFields as f (f.key)}
+              <label class="field tight">
+                <span class="small">{f.label}</span>
+                <input class="mono" type="text" bind:value={limits[f.key]} placeholder={f.placeholder} spellcheck="false" autocomplete="off" />
+              </label>
+            {/each}
+          </div>
+          <div class="row end">
+            <span class="muted small grow">{limitsNote ?? "Saved in .ddev/php/portside.ini."}</span>
+            <button type="button" class="btn" disabled={!limitsChanged || busy} onclick={saveLimits}>Save limits</button>
+          </div>
+        </fieldset>
+      {/if}
+
       {#each packSettings as p (p.id)}
         <div class="field">
           <label for="pack-{p.id}">{p.label} <span class="muted">{p.current ? `(now ${p.current})` : running ? "" : "(start the site to see the current one)"}</span></label>
@@ -201,6 +248,7 @@
 <style>
   dialog {
     width: min(560px, calc(100vw - 48px));
+    overflow: auto;
     max-height: calc(100vh - 48px);
     border: 1px solid var(--ps-border);
     border-radius: var(--ps-radius);
@@ -228,6 +276,7 @@
     margin-bottom: var(--ps-space-3);
   }
   select,
+  input,
   textarea {
     font: inherit;
     padding: 6px 10px;
@@ -264,6 +313,24 @@
     gap: var(--ps-space-2);
   }
   .row select {
+    flex: 1;
+  }
+  .grid.two {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .limits {
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    padding: var(--ps-space-3);
+  }
+  .tight {
+    margin-bottom: 0;
+  }
+  .end {
+    align-items: center;
+    margin-top: var(--ps-space-2);
+  }
+  .grow {
     flex: 1;
   }
   .mono {

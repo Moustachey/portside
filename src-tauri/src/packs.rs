@@ -134,6 +134,12 @@ pub struct Manifest {
     /// Settings for existing sites, per DDEV project type.
     #[serde(default)]
     pub site_settings: BTreeMap<String, Vec<SiteSettingDef>>,
+    /// Lists with actions for existing sites, per DDEV project type.
+    #[serde(default)]
+    pub site_tools: BTreeMap<String, Vec<SiteToolDef>>,
+    /// Forms with a preview for existing sites, per DDEV project type.
+    #[serde(default)]
+    pub site_forms: BTreeMap<String, Vec<SiteFormDef>>,
 }
 
 /// How a Pack logs the person in to a site's admin area with one click.
@@ -245,9 +251,217 @@ pub struct SiteSettingDef {
     pub hint: String,
     pub choices: Vec<String>,
     pub read: Vec<String>,
+    #[serde(default)]
     pub apply: Vec<String>,
     #[serde(default)]
     pub apply_latest: Vec<String>,
+    /// Turn `read`'s output into a choice: the first rule whose text the
+    /// output contains wins. Without rules the last output line is used.
+    #[serde(default)]
+    pub read_match: Vec<ReadMatch>,
+    /// Commands per choice, instead of `apply` with `{value}`.
+    #[serde(default)]
+    pub apply_values: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReadMatch {
+    pub contains: String,
+    pub value: String,
+}
+
+impl SiteSettingDef {
+    /// The choice `read`'s output stands for.
+    pub fn current(&self, output: &str) -> String {
+        if self.read_match.is_empty() {
+            return output
+                .trim()
+                .lines()
+                .last()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+        }
+        let out = output.to_lowercase();
+        self.read_match
+            .iter()
+            .find(|m| out.contains(&m.contains.to_lowercase()))
+            .map(|m| m.value.clone())
+            .unwrap_or_default()
+    }
+
+    /// The command for a choice.
+    pub fn apply_for(&self, value: &str) -> Vec<String> {
+        if let Some(args) = self.apply_values.get(value) {
+            return args.clone();
+        }
+        if value == "latest" && !self.apply_latest.is_empty() {
+            return self.apply_latest.clone();
+        }
+        self.apply
+            .iter()
+            .map(|a| a.replace("{value}", value))
+            .collect()
+    }
+}
+
+/// A list a Pack can show for a site (for example installed extensions or
+/// users), from a command that prints a JSON array, with actions per row.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SiteToolDef {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+    pub list: Vec<String>,
+    /// The field that names a row (used in actions as `{row.<field>}`).
+    pub key: String,
+    pub columns: Vec<ToolColumn>,
+    #[serde(default)]
+    pub actions: Vec<ToolAction>,
+    #[serde(default)]
+    pub add: Option<ToolAdd>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolColumn {
+    pub field: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolAction {
+    pub id: String,
+    pub label: String,
+    /// Run with `{row.<field>}` filled in. Empty with `login`.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Only for rows where this field has this value.
+    #[serde(default)]
+    pub when: Option<ToolWhen>,
+    /// Asked before running, if set.
+    #[serde(default)]
+    pub confirm: String,
+    /// Log in to the admin area as this row's user (needs adminLogin).
+    #[serde(default)]
+    pub login: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolWhen {
+    pub field: String,
+    #[serde(default)]
+    pub equals: Option<String>,
+    #[serde(default)]
+    pub not_equals: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolAdd {
+    pub label: String,
+    #[serde(default)]
+    pub placeholder: String,
+    /// Run with `{input}` filled in.
+    pub args: Vec<String>,
+}
+
+/// A small form a Pack can offer for a site, with a preview (a dry run)
+/// and a change, such as replacing an old address everywhere.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SiteFormDef {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub hint: String,
+    pub inputs: Vec<FormInput>,
+    #[serde(default)]
+    pub preview: Vec<String>,
+    pub apply: Vec<String>,
+    /// Take a database snapshot before applying.
+    #[serde(default)]
+    pub snapshot_first: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FormInput {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub placeholder: String,
+}
+
+/// A row value or typed text used in a command: no spaces or line breaks,
+/// not starting with "-" (which commands would read as an option).
+pub fn safe_arg(v: &str) -> bool {
+    (1..=500).contains(&v.len())
+        && !v.starts_with('-')
+        && !v.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Fill `{row.<field>}`, `{input}` and `{<id>}` placeholders. Every value
+/// used must pass `safe_arg`.
+pub fn fill_args(
+    args: &[String],
+    values: &BTreeMap<String, String>,
+) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for a in args {
+        let mut filled = a.clone();
+        for (k, v) in values {
+            let ph = format!("{{{k}}}");
+            if filled.contains(&ph) {
+                if !safe_arg(v) {
+                    return Err(format!("\"{v}\" can't be used here."));
+                }
+                filled = filled.replace(&ph, v);
+            }
+        }
+        if filled.contains('{') && filled.contains('}') && args_has_placeholder(&filled) {
+            return Err("Something needed for this command is missing.".into());
+        }
+        out.push(filled);
+    }
+    Ok(out)
+}
+
+fn args_has_placeholder(a: &str) -> bool {
+    let Some(start) = a.find('{') else {
+        return false;
+    };
+    a[start..].find('}').is_some_and(|end| {
+        let inner = &a[start + 1..start + end];
+        !inner.is_empty()
+            && inner
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    })
+}
+
+/// Lists, forms (from switched-on Packs) for a DDEV project type.
+pub fn site_tools(
+    user_dir: Option<&Path>,
+    enabled: &[String],
+    kind: &str,
+) -> (Vec<SiteToolDef>, Vec<SiteFormDef>) {
+    let mut tools = Vec::new();
+    let mut forms = Vec::new();
+    for mut m in list(user_dir, enabled)
+        .into_iter()
+        .filter(|p| p.enabled && p.problems.is_empty())
+        .filter_map(|p| p.manifest)
+    {
+        tools.extend(m.site_tools.remove(kind).unwrap_or_default());
+        forms.extend(m.site_forms.remove(kind).unwrap_or_default());
+    }
+    (tools, forms)
 }
 
 /// Settings from switched-on Packs for a DDEV project type.
@@ -543,6 +757,53 @@ pub fn check(text: &str, folder: &str) -> (Option<Manifest>, Vec<String>) {
     for (kind, def) in &manifest.admin_login {
         check_admin_login(kind, def, &manifest, &mut problems);
     }
+    let cmd_ok = |args: &[String]| {
+        args.first()
+            .is_some_and(|c| LOGIN_COMMANDS.contains(&c.as_str()))
+    };
+    let run_ddev = manifest.permissions.iter().any(|p| p == "run-ddev");
+    for (kind, defs) in &manifest.site_tools {
+        for t in defs {
+            let who = format!("siteTools \"{kind}\" \"{}\"", t.id);
+            let action_cmds_ok = t
+                .actions
+                .iter()
+                .all(|a| (a.login && a.args.is_empty()) || cmd_ok(&a.args));
+            let add_ok = match &t.add {
+                Some(a) => cmd_ok(&a.args),
+                None => true,
+            };
+            if !valid_id(&t.id)
+                || t.key.is_empty()
+                || t.columns.is_empty()
+                || !cmd_ok(&t.list)
+                || !action_cmds_ok
+                || !add_ok
+            {
+                problems.push(format!(
+                    "{who}: needs an id, a key, columns and allowed commands."
+                ));
+            }
+            if !run_ddev {
+                problems.push(format!("{who}: needs the \"run-ddev\" permission."));
+            }
+        }
+    }
+    for (kind, defs) in &manifest.site_forms {
+        for f in defs {
+            let who = format!("siteForms \"{kind}\" \"{}\"", f.id);
+            if !valid_id(&f.id)
+                || f.inputs.is_empty()
+                || !cmd_ok(&f.apply)
+                || (!f.preview.is_empty() && !cmd_ok(&f.preview))
+            {
+                problems.push(format!("{who}: needs an id, inputs and allowed commands."));
+            }
+            if !run_ddev {
+                problems.push(format!("{who}: needs the \"run-ddev\" permission."));
+            }
+        }
+    }
     for (kind, defs) in &manifest.site_settings {
         for d in defs {
             let who = format!("siteSettings \"{kind}\" \"{}\"", d.id);
@@ -555,15 +816,24 @@ pub fn check(text: &str, folder: &str) -> (Option<Manifest>, Vec<String>) {
                 problems.push(format!("{who}: needs an id and simple choices."));
             }
             if !cmd_ok(&d.read)
-                || !cmd_ok(&d.apply)
+                || (!d.apply.is_empty() && !cmd_ok(&d.apply))
                 || (!d.apply_latest.is_empty() && !cmd_ok(&d.apply_latest))
             {
                 problems.push(format!(
                     "{who}: read and apply must run an allowed command."
                 ));
             }
-            if !d.apply.iter().any(|a| a.contains("{value}")) {
-                problems.push(format!("{who}: apply must use {{value}}."));
+            if d.apply_values.is_empty() && !d.apply.iter().any(|a| a.contains("{value}")) {
+                problems.push(format!(
+                    "{who}: apply must use {{value}}, or give applyValues."
+                ));
+            }
+            if d.apply_values.values().any(|a| !cmd_ok(a))
+                || d.apply_values.keys().any(|k| !d.choices.contains(k))
+            {
+                problems.push(format!(
+                    "{who}: applyValues must use the choices and allowed commands."
+                ));
             }
             if !manifest.permissions.iter().any(|p| p == "run-ddev") {
                 problems.push(format!("{who}: needs the \"run-ddev\" permission."));
@@ -673,6 +943,37 @@ mod tests {
             .iter()
             .any(|p| p.contains("default from its choices")));
         assert!(problems.iter().any(|p| p.contains("unknown {placeholder}")));
+    }
+
+    #[test]
+    fn tools_settings_and_values() {
+        let on = vec!["wordpress".to_string()];
+        let (tools, forms) = site_tools(None, &on, "wordpress");
+        assert!(tools.iter().any(|t| t.id == "plugins"));
+        assert!(forms.iter().any(|f| f.id == "search-replace"));
+        let mut v = BTreeMap::new();
+        v.insert("row.name".to_string(), "akismet".to_string());
+        let args = fill_args(
+            &[
+                "wp".into(),
+                "plugin".into(),
+                "activate".into(),
+                "{row.name}".into(),
+            ],
+            &v,
+        )
+        .unwrap();
+        assert_eq!(args[3], "akismet");
+        v.insert("row.name".to_string(), "--require=evil.php".to_string());
+        assert!(fill_args(&["{row.name}".into()], &v).is_err());
+        assert!(fill_args(&["{input}".into()], &BTreeMap::new()).is_err());
+        let debug = site_settings(None, &on, "wordpress")
+            .into_iter()
+            .find(|d| d.id == "debug")
+            .unwrap();
+        assert_eq!(debug.current("1\n"), "on");
+        assert_eq!(debug.current(""), "off");
+        assert!(debug.apply_for("on").contains(&"true".to_string()));
     }
 
     #[test]

@@ -540,3 +540,174 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 }
+
+/// PHP limits Portside can set, kept in `.ddev/php/portside.ini` (DDEV
+/// reads every .ini in that folder). Empty means PHP's own default.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PhpLimits {
+    pub memory_limit: String,
+    pub upload_max_filesize: String,
+    pub post_max_size: String,
+    pub max_execution_time: String,
+}
+
+pub const PHP_INI: &str = "portside.ini";
+const PHP_INI_HEADER: &str =
+    "; Written by Portside (Site settings > PHP limits). Safe to edit or delete.";
+
+impl PhpLimits {
+    fn pairs(&self) -> [(&'static str, &String); 4] {
+        [
+            ("memory_limit", &self.memory_limit),
+            ("upload_max_filesize", &self.upload_max_filesize),
+            ("post_max_size", &self.post_max_size),
+            ("max_execution_time", &self.max_execution_time),
+        ]
+    }
+
+    /// A plain-English problem, if a value isn't one PHP accepts.
+    pub fn problem(&self) -> Option<String> {
+        let size = |v: &str| {
+            v.is_empty()
+                || v == "-1"
+                || (v.len() <= 8
+                    && v.trim_end_matches(['K', 'M', 'G', 'k', 'm', 'g'])
+                        .chars()
+                        .all(|c| c.is_ascii_digit())
+                    && v.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        };
+        for (key, v) in self.pairs() {
+            let ok = if key == "max_execution_time" {
+                v.is_empty() || (v.len() <= 6 && v.chars().all(|c| c.is_ascii_digit()))
+            } else {
+                size(v)
+            };
+            if !ok {
+                return Some(format!(
+                    "{key}: use a number, optionally followed by K, M or G (for example 512M)."
+                ));
+            }
+        }
+        None
+    }
+
+    pub fn read(dir: &Path) -> Self {
+        let text = std::fs::read_to_string(dir.join(".ddev/php").join(PHP_INI)).unwrap_or_default();
+        let get = |key: &str| {
+            text.lines()
+                .filter_map(|l| l.split_once('='))
+                .find(|(k, _)| k.trim() == key)
+                .map(|(_, v)| unquote(v))
+                .unwrap_or_default()
+        };
+        Self {
+            memory_limit: get("memory_limit"),
+            upload_max_filesize: get("upload_max_filesize"),
+            post_max_size: get("post_max_size"),
+            max_execution_time: get("max_execution_time"),
+        }
+    }
+
+    pub fn to_ini(&self) -> String {
+        let mut out = format!("{PHP_INI_HEADER}\n[PHP]\n");
+        for (key, v) in self.pairs() {
+            if !v.is_empty() {
+                out.push_str(&format!("{key} = {v}\n"));
+            }
+        }
+        out
+    }
+
+    /// Write the file (or remove it when nothing is set).
+    pub fn write(&self, dir: &Path) -> AppResult<()> {
+        let folder = dir.join(".ddev/php");
+        let file = folder.join(PHP_INI);
+        if self.pairs().iter().all(|(_, v)| v.is_empty()) {
+            if file.exists() {
+                std::fs::remove_file(file)?;
+            }
+            return Ok(());
+        }
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(file, self.to_ini())?;
+        Ok(())
+    }
+}
+
+/// Portside's automatic snapshots (taken before a restore, import, rename
+/// or Pack change) of one site, oldest first, beyond the newest `keep`.
+pub fn auto_to_prune(snapshots: &[Snapshot], keep: usize) -> Vec<String> {
+    let mut auto: Vec<&Snapshot> = snapshots
+        .iter()
+        .filter(|s| s.name.contains("_before-"))
+        .collect();
+    auto.sort_by_key(|s| s.created);
+    let extra = auto.len().saturating_sub(keep);
+    auto.into_iter()
+        .take(extra)
+        .map(|s| s.name.clone())
+        .collect()
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+
+    struct ProjectDir(PathBuf);
+    impl ProjectDir {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    #[test]
+    fn php_limits_round_trip_and_check() {
+        let root = std::env::temp_dir().join(format!("ps-limits-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = ProjectDir(root);
+        let l = PhpLimits {
+            memory_limit: "512M".into(),
+            max_execution_time: "300".into(),
+            ..Default::default()
+        };
+        assert!(l.problem().is_none());
+        l.write(dir.path()).unwrap();
+        assert_eq!(PhpLimits::read(dir.path()), l);
+        PhpLimits::default().write(dir.path()).unwrap();
+        assert!(!dir.path().join(".ddev/php/portside.ini").exists());
+        let bad = PhpLimits {
+            memory_limit: "512M\nauto_prepend_file=x".into(),
+            ..Default::default()
+        };
+        assert!(bad.problem().is_some());
+        std::fs::remove_dir_all(&dir.0).ok();
+        assert!(PhpLimits {
+            post_max_size: "M".into(),
+            ..Default::default()
+        }
+        .problem()
+        .is_some());
+    }
+
+    #[test]
+    fn only_old_automatic_snapshots_are_pruned() {
+        let snap = |name: &str, created| Snapshot {
+            name: name.into(),
+            created,
+            bytes: 0,
+            note: String::new(),
+        };
+        let list = vec![
+            snap("blog_before-import_1", 1),
+            snap("blog_mine", 2),
+            snap("blog_before-restore_3", 3),
+            snap("blog_before-import_4", 4),
+        ];
+        assert_eq!(
+            auto_to_prune(&list, 2),
+            vec!["blog_before-import_1".to_string()]
+        );
+        assert!(auto_to_prune(&list, 5).is_empty());
+    }
+}

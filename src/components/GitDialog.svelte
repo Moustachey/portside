@@ -1,0 +1,316 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { api, errorMessage, type GitChange, type GitStatus, type Project } from "../lib/api";
+  import { jobs } from "../lib/jobs.svelte";
+
+  let { project, onClose }: { project: Project; onClose: () => void } = $props();
+
+  let dialog: HTMLDialogElement;
+  let status = $state<GitStatus | null>(null);
+  let error = $state<string | null>(null);
+  let note = $state<string | null>(null);
+  let working = $state(false);
+  let picked = $state<Record<string, boolean>>({});
+  let message = $state("");
+  let authorName = $state("");
+  let authorEmail = $state("");
+  let diffFor = $state<string | null>(null);
+  let diff = $state("");
+
+  const busy = $derived(jobs.isBusy(project.name) || working);
+  const chosen = $derived((status?.changes ?? []).filter((c) => picked[c.path]).map((c) => c.path));
+  const all = $derived(!!status && chosen.length === status.changes.length);
+  const kindLabel: Record<GitChange["kind"], string> = {
+    added: "Added",
+    changed: "Changed",
+    removed: "Removed",
+    renamed: "Renamed",
+    new: "New",
+    conflict: "Conflict",
+  };
+
+  async function refresh() {
+    error = null;
+    try {
+      status = await api.gitStatus(project.name);
+      picked = Object.fromEntries(status.changes.map((c) => [c.path, true]));
+      if (diffFor && !status.changes.some((c) => c.path === diffFor)) diffFor = null;
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
+
+  async function step(work: () => Promise<string | void>) {
+    working = true;
+    error = null;
+    note = null;
+    try {
+      const out = await work();
+      if (out) note = out;
+      await refresh();
+    } catch (e) {
+      error = errorMessage(e);
+    } finally {
+      working = false;
+    }
+  }
+
+  async function showDiff(path: string) {
+    if (diffFor === path) {
+      diffFor = null;
+      return;
+    }
+    diffFor = path;
+    diff = "Loading…";
+    try {
+      diff = (await api.gitDiff(project.name, path)) || "No changes to show (for example a binary file).";
+    } catch (e) {
+      diff = errorMessage(e);
+    }
+  }
+
+  function commit(e: SubmitEvent) {
+    e.preventDefault();
+    step(async () => {
+      // All files: let Git pick them up (also removals); otherwise only the ticked ones.
+      await api.gitCommit(project.name, message, all ? [] : chosen, authorName, authorEmail);
+      message = "";
+      return "Committed.";
+    });
+  }
+
+  const lineClass = (l: string) => (l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : l.startsWith("@@") ? "hunk" : "");
+
+  onMount(() => {
+    dialog.showModal();
+    refresh();
+  });
+</script>
+
+<dialog bind:this={dialog} onclose={onClose} aria-labelledby="git-title">
+  <h2 id="git-title">Git <span class="muted">{project.name}</span></h2>
+  {#if error}<p class="warn" role="alert">{error}</p>{/if}
+  {#if note}<p class="ok" role="status">{note}</p>{/if}
+
+  {#if !status}
+    {#if !error}<p class="muted">Loading…</p>{/if}
+  {:else if !status.installed}
+    <p>Git isn't installed on this computer. Install it, then open this again.</p>
+    <p><button class="btn" onclick={() => openUrl("https://git-scm.com/downloads").catch(() => {})}>Get Git</button></p>
+  {:else if !status.repo}
+    <p>This site's folder isn't a Git repository yet.</p>
+    <p class="muted small">Starting one adds a small .gitignore (system files and logs) if there's none. Nothing is committed until you choose.</p>
+    <p><button class="btn btn-primary" disabled={busy} onclick={() => step(async () => api.gitInit(project.name))}>Start a repository</button></p>
+  {:else}
+    <div class="bar">
+      <span class="branch mono">{status.branch || "(no branch)"}</span>
+      {#if status.upstream}
+        <span class="muted small">
+          {status.upstream}{status.ahead ? ` · ${status.ahead} to push` : ""}{status.behind ? ` · ${status.behind} to pull` : ""}
+        </span>
+      {:else}
+        <span class="muted small">Not linked to a remote</span>
+      {/if}
+      <span class="grow"></span>
+      <button class="btn" disabled={busy} onclick={refresh}>Refresh</button>
+      {#if status.upstream}
+        <button class="btn" disabled={busy} onclick={() => step(() => api.gitSync(project.name, false))}>Pull</button>
+        <button class="btn" disabled={busy || !status.ahead} onclick={() => step(() => api.gitSync(project.name, true))}>Push</button>
+      {/if}
+    </div>
+
+    {#if status.changes.length === 0}
+      <p class="muted">No changes since the last commit.</p>
+    {:else}
+      <div class="list">
+        <label class="row head">
+          <input
+            type="checkbox"
+            checked={all}
+            onchange={(e) => (picked = Object.fromEntries(status!.changes.map((c) => [c.path, e.currentTarget.checked])))}
+          />
+          <span>{status.changes.length} changed {status.changes.length === 1 ? "file" : "files"}</span>
+        </label>
+        {#each status.changes as c (c.path)}
+          <div class="row">
+            <input type="checkbox" bind:checked={picked[c.path]} aria-label="Include {c.path}" />
+            <span class="kind {c.kind}">{kindLabel[c.kind]}</span>
+            <button class="path mono" onclick={() => showDiff(c.path)} aria-expanded={diffFor === c.path}>{c.path}</button>
+          </div>
+          {#if diffFor === c.path}
+            <pre class="diff mono selectable">{#each diff.split("\n") as l, i (i)}<span class={lineClass(l)}>{l}
+</span>{/each}</pre>
+          {/if}
+        {/each}
+      </div>
+
+      <form onsubmit={commit}>
+        {#if !status.identity}
+          <p class="muted small">Git needs a name and email for commits. They're used for this commit only.</p>
+          <div class="pair">
+            <input type="text" bind:value={authorName} placeholder="Your name" aria-label="Your name" autocomplete="name" />
+            <input type="email" bind:value={authorEmail} placeholder="you@example.com" aria-label="Your email" autocomplete="email" />
+          </div>
+        {/if}
+        <textarea bind:value={message} rows="2" placeholder="What changed?" aria-label="Commit message"></textarea>
+        <div class="bar end">
+          <button
+            class="btn btn-primary"
+            type="submit"
+            disabled={busy || !message.trim() || chosen.length === 0 || (!status.identity && (!authorName.trim() || !authorEmail.trim()))}
+          >
+            Commit {all ? "all" : chosen.length}
+          </button>
+        </div>
+      </form>
+    {/if}
+  {/if}
+
+  <div class="buttons">
+    <button class="btn" onclick={() => dialog.close()}>Close</button>
+  </div>
+</dialog>
+
+<style>
+  dialog {
+    width: min(720px, calc(100vw - 48px));
+    max-height: calc(100vh - 48px);
+    overflow: auto;
+    box-sizing: border-box;
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius);
+    background: var(--ps-surface);
+    color: var(--ps-text);
+    padding: var(--ps-space-5);
+    box-shadow: var(--ps-shadow);
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 35%);
+  }
+  h2 {
+    font-size: var(--ps-font-size-lg);
+    margin-bottom: var(--ps-space-3);
+  }
+  p {
+    margin: 0 0 var(--ps-space-2);
+  }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ps-space-2);
+    margin-bottom: var(--ps-space-3);
+  }
+  .end {
+    justify-content: flex-end;
+    margin: var(--ps-space-2) 0 0;
+  }
+  .grow {
+    flex: 1;
+  }
+  .branch {
+    font-weight: 600;
+  }
+  .list {
+    max-height: 320px;
+    overflow: auto;
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    margin-bottom: var(--ps-space-3);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: var(--ps-space-2);
+    padding: 4px 10px;
+    border-bottom: 1px solid var(--ps-border);
+    min-width: 0;
+  }
+  .row.head {
+    background: var(--ps-surface-2);
+    font-size: var(--ps-font-size-sm);
+  }
+  .kind {
+    flex: none;
+    width: 6.5em;
+    font-size: var(--ps-font-size-sm);
+    color: var(--ps-text-muted);
+  }
+  .kind.conflict {
+    color: var(--ps-error);
+  }
+  .path {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+    font-size: var(--ps-font-size-sm);
+    border: 0;
+    background: none;
+    color: var(--ps-text);
+    cursor: pointer;
+    padding: 2px 0;
+  }
+  .path:hover {
+    text-decoration: underline;
+  }
+  .diff {
+    margin: 0;
+    max-height: 260px;
+    overflow: auto;
+    padding: var(--ps-space-2);
+    background: var(--ps-surface-2);
+    font-size: var(--ps-font-size-sm);
+    white-space: pre;
+  }
+  .diff .add {
+    color: var(--ps-running);
+  }
+  .diff .del {
+    color: var(--ps-error);
+  }
+  .diff .hunk {
+    color: var(--ps-text-muted);
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--ps-space-2);
+    margin-bottom: var(--ps-space-2);
+  }
+  input[type="text"],
+  input[type="email"],
+  textarea {
+    font: inherit;
+    padding: 6px 10px;
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-surface);
+    color: var(--ps-text);
+  }
+  textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+  }
+  .small {
+    font-size: var(--ps-font-size-sm);
+  }
+  .warn {
+    padding: var(--ps-space-2) var(--ps-space-3);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-error-bg);
+    color: var(--ps-error);
+  }
+  .ok {
+    color: var(--ps-running);
+  }
+  .buttons {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: var(--ps-space-4);
+  }
+</style>

@@ -48,8 +48,12 @@ class JobStore {
     return this.jobs.some((j) => j.status === "running" && (j.project === project || !j.project));
   }
 
+  /** Call `cb` when any job finishes. Returns a function that stops it. */
   whenFinished(cb: (job: Job) => void) {
     this.onFinished.push(cb);
+    return () => {
+      this.onFinished = this.onFinished.filter((f) => f !== cb);
+    };
   }
 
   async listen() {

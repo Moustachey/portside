@@ -15,6 +15,7 @@ mod devmode;
 mod doctor;
 mod engine;
 mod error;
+mod git;
 mod hosts;
 mod https;
 mod installer;
@@ -161,6 +162,18 @@ pub fn run() {
             commands::site_login,
             commands::site_password,
             commands::list_subfolders,
+            commands::site_tools,
+            commands::php_limits,
+            commands::set_php_limits,
+            commands::git_status,
+            commands::git_diff,
+            commands::git_commit,
+            commands::git_sync,
+            commands::git_init,
+            commands::site_tool_rows,
+            commands::site_tool_run,
+            commands::site_form_preview,
+            commands::site_form_apply,
             commands::resume_site,
             commands::list_starters,
             commands::admin_links,

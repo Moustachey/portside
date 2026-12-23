@@ -2,12 +2,18 @@
   "schemaVersion": 1,
   "id": "wordpress",
   "name": "WordPress Pack",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Adds a one-click WordPress starter (downloaded and installed, with an admin login Portside remembers) and an Admin button that logs you in with one click.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/wordpress",
-  "stacks": ["wordpress"],
-  "permissions": ["run-ddev", "write-project-files", "network"],
+  "stacks": [
+    "wordpress"
+  ],
+  "permissions": [
+    "run-ddev",
+    "write-project-files",
+    "network"
+  ],
   "ddevAddons": [],
   "starters": [
     {
@@ -20,17 +26,46 @@
           "id": "version",
           "label": "WordPress version",
           "hint": "Latest is recommended. Pick an older one to match a live site.",
-          "choices": ["latest", "7.1", "7.0", "6.9", "6.8", "6.7"],
+          "choices": [
+            "latest",
+            "7.1",
+            "7.0",
+            "6.9",
+            "6.8",
+            "6.7"
+          ],
           "default": "latest"
         }
       ],
       "steps": [
-        { "args": ["config", "--project-name={name}", "--project-type=wordpress"], "doneWhen": ".ddev/config.yaml" },
-        { "args": ["start", "-y"] },
-        { "args": ["wp", "core", "download", "--version={option:version}"], "doneWhen": "wp-includes" },
         {
           "args": [
-            "wp", "core", "install",
+            "config",
+            "--project-name={name}",
+            "--project-type=wordpress"
+          ],
+          "doneWhen": ".ddev/config.yaml"
+        },
+        {
+          "args": [
+            "start",
+            "-y"
+          ]
+        },
+        {
+          "args": [
+            "wp",
+            "core",
+            "download",
+            "--version={option:version}"
+          ],
+          "doneWhen": "wp-includes"
+        },
+        {
+          "args": [
+            "wp",
+            "core",
+            "install",
             "--url=$DDEV_PRIMARY_URL",
             "--title={name}",
             "--admin_user={user}",
@@ -42,25 +77,399 @@
       ]
     }
   ],
-  "adminLinks": { "wordpress": "/wp-admin/" },
+  "adminLinks": {
+    "wordpress": "/wp-admin/"
+  },
   "siteSettings": {
     "wordpress": [
       {
         "id": "version",
         "label": "WordPress version",
         "hint": "Take a snapshot first (More > Snapshots) so you can go back.",
-        "choices": ["latest", "7.1", "7.0", "6.9", "6.8", "6.7"],
-        "read": ["wp", "core", "version"],
-        "apply": ["wp", "core", "update", "--version={value}", "--force"],
-        "applyLatest": ["wp", "core", "update"]
+        "choices": [
+          "latest",
+          "7.1",
+          "7.0",
+          "6.9",
+          "6.8",
+          "6.7"
+        ],
+        "read": [
+          "wp",
+          "core",
+          "version"
+        ],
+        "apply": [
+          "wp",
+          "core",
+          "update",
+          "--version={value}",
+          "--force"
+        ],
+        "applyLatest": [
+          "wp",
+          "core",
+          "update"
+        ]
+      },
+      {
+        "id": "debug",
+        "label": "Debug mode (WP_DEBUG)",
+        "hint": "Shows PHP errors and notices. Turn off before showing the site to anyone.",
+        "choices": [
+          "on",
+          "off"
+        ],
+        "read": [
+          "wp",
+          "config",
+          "get",
+          "WP_DEBUG"
+        ],
+        "readMatch": [
+          {
+            "contains": "1",
+            "value": "on"
+          },
+          {
+            "contains": "",
+            "value": "off"
+          }
+        ],
+        "applyValues": {
+          "on": [
+            "wp",
+            "config",
+            "set",
+            "WP_DEBUG",
+            "true",
+            "--raw"
+          ],
+          "off": [
+            "wp",
+            "config",
+            "set",
+            "WP_DEBUG",
+            "false",
+            "--raw"
+          ]
+        }
+      },
+      {
+        "id": "maintenance",
+        "label": "Maintenance mode",
+        "hint": "Visitors see a short maintenance message; logged-in admins still see the site.",
+        "choices": [
+          "on",
+          "off"
+        ],
+        "read": [
+          "wp",
+          "maintenance-mode",
+          "status"
+        ],
+        "readMatch": [
+          {
+            "contains": "not active",
+            "value": "off"
+          },
+          {
+            "contains": "active",
+            "value": "on"
+          }
+        ],
+        "applyValues": {
+          "on": [
+            "wp",
+            "maintenance-mode",
+            "activate"
+          ],
+          "off": [
+            "wp",
+            "maintenance-mode",
+            "deactivate"
+          ]
+        }
       }
     ]
   },
   "adminLogin": {
     "wordpress": {
-      "files": { "wp-content/mu-plugins/portside-login.php": "files/portside-login.php" },
-      "args": ["wp", "transient", "set", "portside_login_{tokenHash}", "{user}", "120"],
+      "files": {
+        "wp-content/mu-plugins/portside-login.php": "files/portside-login.php"
+      },
+      "args": [
+        "wp",
+        "transient",
+        "set",
+        "portside_login_{tokenHash}",
+        "{user}",
+        "120"
+      ],
       "path": "/?portside-login={token}"
     }
+  },
+  "siteTools": {
+    "wordpress": [
+      {
+        "id": "plugins",
+        "label": "Plugins",
+        "list": [
+          "wp",
+          "plugin",
+          "list",
+          "--format=json",
+          "--fields=name,title,status,version,update"
+        ],
+        "key": "name",
+        "columns": [
+          {
+            "field": "title",
+            "label": "Plugin"
+          },
+          {
+            "field": "status",
+            "label": "Status"
+          },
+          {
+            "field": "version",
+            "label": "Version"
+          },
+          {
+            "field": "update",
+            "label": "Update"
+          }
+        ],
+        "actions": [
+          {
+            "id": "activate",
+            "label": "Activate",
+            "args": [
+              "wp",
+              "plugin",
+              "activate",
+              "{row.name}"
+            ],
+            "when": {
+              "field": "status",
+              "equals": "inactive"
+            }
+          },
+          {
+            "id": "deactivate",
+            "label": "Deactivate",
+            "args": [
+              "wp",
+              "plugin",
+              "deactivate",
+              "{row.name}"
+            ],
+            "when": {
+              "field": "status",
+              "equals": "active"
+            }
+          },
+          {
+            "id": "update",
+            "label": "Update",
+            "args": [
+              "wp",
+              "plugin",
+              "update",
+              "{row.name}"
+            ],
+            "when": {
+              "field": "update",
+              "equals": "available"
+            }
+          },
+          {
+            "id": "delete",
+            "label": "Delete",
+            "args": [
+              "wp",
+              "plugin",
+              "delete",
+              "{row.name}"
+            ],
+            "when": {
+              "field": "status",
+              "equals": "inactive"
+            },
+            "confirm": "Delete this plugin's files from the site?"
+          }
+        ],
+        "add": {
+          "label": "Install from wordpress.org",
+          "placeholder": "Plugin slug, for example query-monitor",
+          "args": [
+            "wp",
+            "plugin",
+            "install",
+            "{input}",
+            "--activate"
+          ]
+        }
+      },
+      {
+        "id": "themes",
+        "label": "Themes",
+        "list": [
+          "wp",
+          "theme",
+          "list",
+          "--format=json",
+          "--fields=name,title,status,version,update"
+        ],
+        "key": "name",
+        "columns": [
+          {
+            "field": "title",
+            "label": "Theme"
+          },
+          {
+            "field": "status",
+            "label": "Status"
+          },
+          {
+            "field": "version",
+            "label": "Version"
+          },
+          {
+            "field": "update",
+            "label": "Update"
+          }
+        ],
+        "actions": [
+          {
+            "id": "activate",
+            "label": "Activate",
+            "args": [
+              "wp",
+              "theme",
+              "activate",
+              "{row.name}"
+            ],
+            "when": {
+              "field": "status",
+              "equals": "inactive"
+            }
+          },
+          {
+            "id": "update",
+            "label": "Update",
+            "args": [
+              "wp",
+              "theme",
+              "update",
+              "{row.name}"
+            ],
+            "when": {
+              "field": "update",
+              "equals": "available"
+            }
+          },
+          {
+            "id": "delete",
+            "label": "Delete",
+            "args": [
+              "wp",
+              "theme",
+              "delete",
+              "{row.name}"
+            ],
+            "when": {
+              "field": "status",
+              "equals": "inactive"
+            },
+            "confirm": "Delete this theme's files from the site?"
+          }
+        ],
+        "add": {
+          "label": "Install from wordpress.org",
+          "placeholder": "Theme slug, for example twentytwentyfive",
+          "args": [
+            "wp",
+            "theme",
+            "install",
+            "{input}"
+          ]
+        }
+      },
+      {
+        "id": "users",
+        "label": "Users",
+        "list": [
+          "wp",
+          "user",
+          "list",
+          "--format=json",
+          "--fields=user_login,user_email,roles"
+        ],
+        "key": "user_login",
+        "columns": [
+          {
+            "field": "user_login",
+            "label": "User"
+          },
+          {
+            "field": "user_email",
+            "label": "Email"
+          },
+          {
+            "field": "roles",
+            "label": "Role"
+          }
+        ],
+        "actions": [
+          {
+            "id": "login",
+            "label": "Log in as",
+            "login": true
+          }
+        ]
+      }
+    ]
+  },
+  "siteForms": {
+    "wordpress": [
+      {
+        "id": "search-replace",
+        "label": "Replace an address everywhere",
+        "hint": "For example after moving a site: replace the old address in the database. Preview shows what would change.",
+        "inputs": [
+          {
+            "id": "from",
+            "label": "Find",
+            "placeholder": "https://old-site.example"
+          },
+          {
+            "id": "to",
+            "label": "Replace with",
+            "placeholder": "https://new-site.local"
+          }
+        ],
+        "preview": [
+          "wp",
+          "search-replace",
+          "{from}",
+          "{to}",
+          "--all-tables-with-prefix",
+          "--precise",
+          "--dry-run",
+          "--report-changed-only"
+        ],
+        "apply": [
+          "wp",
+          "search-replace",
+          "{from}",
+          "{to}",
+          "--all-tables-with-prefix",
+          "--precise",
+          "--report-changed-only"
+        ],
+        "snapshotFirst": true
+      }
+    ]
   }
 }

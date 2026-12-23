@@ -37,6 +37,8 @@ Each Pack is a folder with a `pack.json` at its root:
 | `adminLinks` | Optional. Admin area path per DDEV project type, for the site card's Admin button, e.g. `{ "craftcms": "/admin" }`. |
 | `adminLogin` | Optional. One-click admin login per DDEV project type (see below). |
 | `siteSettings` | Optional. Settings for existing sites per DDEV project type, shown in Site settings (see below). |
+| `siteTools` | Optional. Lists with actions for existing sites per DDEV project type, shown under Tools (see below). |
+| `siteForms` | Optional. Small forms with a preview for existing sites per DDEV project type, shown under Tools (see below). |
 
 ### Starters
 
@@ -82,6 +84,54 @@ may choose their own user name, email and password, otherwise Portside makes a l
 changes it with `{value}` filled in, and the optional `applyLatest` runs when the person picks `latest`. Commands
 follow the same rules as admin login commands, and Portside starts the site first.
 
+For on/off style settings, `applyValues` gives a command per choice instead of `apply`, and `readMatch` turns the
+output of `read` into a choice: the first rule whose `contains` text appears in the output wins (an empty `contains`
+matches anything, so it works as a fallback).
+
+```json
+{
+  "id": "debug",
+  "label": "Debug mode",
+  "choices": ["on", "off"],
+  "read": ["php", "show-debug.php"],
+  "readMatch": [{ "contains": "1", "value": "on" }, { "contains": "", "value": "off" }],
+  "applyValues": { "on": ["php", "debug.php", "on"], "off": ["php", "debug.php", "off"] }
+}
+```
+
+### Site tools
+
+`siteTools` adds a tab under a site's More > Tools. `list` must print a JSON array of objects. `key` names the field
+that identifies a row, `columns` pick the fields to show, and each action runs a command with `{row.<field>}` filled
+in. An action can be limited to rows where a field `equals` (or `notEquals`) a value, ask a `confirm` question first,
+or set `"login": true` to log in to the admin area as that row's user (needs `adminLogin`). The optional `add` shows a
+text box whose value fills `{input}`.
+
+```json
+"siteTools": {
+  "example": [{
+    "id": "extensions",
+    "label": "Extensions",
+    "list": ["console", "extension:list", "--format=json"],
+    "key": "name",
+    "columns": [{ "field": "name", "label": "Name" }, { "field": "status", "label": "Status" }],
+    "actions": [{ "id": "enable", "label": "Enable", "args": ["console", "extension:enable", "{row.name}"],
+                  "when": { "field": "status", "equals": "disabled" } }],
+    "add": { "label": "Install", "placeholder": "Name", "args": ["console", "extension:install", "{input}"] }
+  }]
+}
+```
+
+### Site forms
+
+`siteForms` adds a form tab under Tools. Each input's value fills `{<input id>}` in `preview` (a dry run whose
+output is shown) and `apply`. When there's a preview, Apply is only available after it. `"snapshotFirst": true`
+takes a database snapshot before applying, so the change can be undone from Snapshots.
+
+Values from rows and text boxes can't contain spaces or start with `-`, so they can't add options to a command.
+Lists, tools and forms need `run-ddev`, and their commands follow the same rules as admin login commands. Changes
+run as jobs, with a "Copy as DDEV command".
+
 ### One-click admin login
 
 For sites Portside created with a saved admin login, a Pack can make the Admin button log the person in:
@@ -106,7 +156,9 @@ For sites Portside created with a saved admin login, a Pack can make the Admin b
 
 Where Portside looks:
 
-- **Built-in Packs**: folders here in `packs/`, compiled into the app. Current: `hello` (sample), `laravel` and `wordpress`. Each adds a one-click starter; the `wordpress` Pack also adds an Admin button with one-click login.
+- **Built-in Packs**: folders here in `packs/`, compiled into the app. Current: `hello` (sample), `laravel` and `wordpress`. Each adds a one-click starter; the `wordpress` Pack also adds an Admin button with one-click login, site settings
+  (core version, debug mode, maintenance mode), lists of plugins, themes and users, and a tool to replace an address
+  everywhere in the database.
 - **Your own Packs**: `packs/<id>/pack.json` inside Portside's data folder (see Settings > Packs).
 
-Packs are data only: Portside runs their steps itself and never loads code from a Pack into the app. Pack panels in the app arrive in a later stage.
+Packs are data only: Portside runs their steps itself and never loads code from a Pack into the app. Pack tools appear as lists and forms in the app; Packs never add their own screens or code.

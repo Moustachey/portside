@@ -88,6 +88,9 @@ pub struct Settings {
     pub accent: String,
     /// The person's own CSS, applied after Portside's (theming tokens).
     pub custom_css: String,
+    /// How many of Portside's automatic "before" snapshots to keep per
+    /// site. 0 keeps them all (the default).
+    pub keep_auto_snapshots: u32,
 }
 
 /// Accent colours Portside ships (see tokens.css).
@@ -117,6 +120,7 @@ impl Default for Settings {
             site_domain: None,
             accent: "blue".into(),
             custom_css: String::new(),
+            keep_auto_snapshots: 0,
         }
     }
 }
@@ -137,6 +141,11 @@ impl Settings {
         if self.custom_css.len() > 50_000 {
             return Err(AppError::InvalidSettings(
                 "Custom CSS is limited to 50,000 characters.".into(),
+            ));
+        }
+        if self.keep_auto_snapshots > 100 {
+            return Err(AppError::InvalidSettings(
+                "Keep at most 100 automatic snapshots per site.".into(),
             ));
         }
         if let Some(d) = &self.site_domain {
@@ -280,5 +289,47 @@ mod tests {
             Err(AppError::NotASettingsFile)
         ));
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+impl Settings {
+    /// Settings from an export made on another computer, keeping what
+    /// only makes sense here: paths, the DDEV sandbox choice, first-run
+    /// state and per-site choices.
+    pub fn imported_onto(self, here: &Settings) -> Settings {
+        Settings {
+            ddev_path: here.ddev_path.clone(),
+            sandbox_ddev: here.sandbox_ddev,
+            onboarded: here.onboarded,
+            tour_done: here.tour_done,
+            sites_folder: here.sites_folder.clone(),
+            builtin_engine: here.builtin_engine,
+            watched_folders: here.watched_folders.clone(),
+            site_browsers: here.site_browsers.clone(),
+            ..self
+        }
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    #[test]
+    fn import_keeps_local_paths() {
+        let here = Settings {
+            sites_folder: Some("/here".into()),
+            onboarded: true,
+            ..Default::default()
+        };
+        let from = Settings {
+            sites_folder: Some("/there".into()),
+            accent: "green".into(),
+            ..Default::default()
+        };
+        let next = from.imported_onto(&here);
+        assert_eq!(next.sites_folder.as_deref(), Some("/here"));
+        assert!(next.onboarded);
+        assert_eq!(next.accent, "green");
     }
 }
