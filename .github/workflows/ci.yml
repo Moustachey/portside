@@ -54,24 +54,29 @@ jobs:
         working-directory: src-tauri
         run: cargo fmt --check
 
-      # On failure, the first error lines are also shown as annotations on the
+      # On failure, the important lines are also shown as annotations on the
       # run's page, which anyone can read without signing in.
       - name: Clippy
         working-directory: src-tauri
         shell: bash
+        env:
+          CARGO_TERM_COLOR: never
         run: |
           set -o pipefail
           cargo clippy --all-targets -- -D warnings 2>&1 | tee ../clippy.log || {
-            grep -E "^(error|warning)" -A6 ../clippy.log | head -40 | sed 's/^/::error title=clippy::/'
+            bash ../scripts/dev/ci-annotate.sh clippy ../clippy.log
             exit 1
           }
 
       - name: Tests
         working-directory: src-tauri
         shell: bash
+        env:
+          CARGO_TERM_COLOR: never
+          RUST_BACKTRACE: "1"
         run: |
           set -o pipefail
-          cargo test 2>&1 | tee ../test.log || {
-            grep -E "^---- |panicked at|left:|right:|assertion|^error" -A2 ../test.log | head -40 | sed 's/^/::error title=cargo test::/'
+          cargo test --no-fail-fast 2>&1 | tee ../test.log || {
+            bash ../scripts/dev/ci-annotate.sh "cargo test" ../test.log
             exit 1
           }
