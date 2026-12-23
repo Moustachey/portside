@@ -600,6 +600,10 @@ export const api = {
   licenceForget: (id: string) => invoke<void>("licence_forget", { id }),
   licenceApply: (name: string, id: string) => invoke<JobStarted>("licence_apply", { name, id }),
   siteStatuses: (urls: string[]) => invoke<Record<string, number>>("site_statuses", { urls }),
+  siteEnvironments: (name: string) => invoke<{ name: string; can: string[] }[]>("site_environments", { name }),
+  environmentSync: (name: string, environment: string, what: "db" | "files" | "both", push: boolean, confirm: string | null) =>
+    invoke<JobStarted>("environment_sync", { name, environment, what, push, confirm }),
+  openDbWeb: (name: string, tool: "adminer" | "phpmyadmin") => invoke<JobStarted>("open_db_web", { name, tool }),
   setTraySites: (sites: { name: string; running: boolean }[]) => invoke<void>("set_tray_sites", { sites }),
   siteActionRun: (name: string, action: string) => invoke<JobStarted>("site_action_run", { name, action }),
   libraryList: () => invoke<LibraryItem[]>("library_list"),

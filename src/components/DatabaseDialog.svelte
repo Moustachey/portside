@@ -21,6 +21,13 @@
       error = errorMessage(e);
     }
   }
+  async function openWeb(tool: "adminer" | "phpmyadmin", label: string) {
+    try {
+      jobs.add(await api.openDbWeb(project.name, tool), `Opening ${label} for ${project.name}`, { project: project.name });
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
   const busy = $derived(jobs.isBusy(project.name));
   const running = $derived(project.status.toLowerCase().startsWith("running"));
 
@@ -104,13 +111,14 @@
           {@render value("Database", details.dbName)}
         </dl>
         <p class="muted small">{details.database}. The port can change each time the site starts.</p>
-        {#if dbApps.length}
-          <div class="actions start">
-            {#each dbApps as a (a.id)}
-              <button class="btn" onclick={() => openIn(a)}>Open in {a.name}</button>
-            {/each}
-          </div>
-        {/if}
+        <div class="actions start">
+          {#each dbApps as a (a.id)}
+            <button class="btn" onclick={() => openIn(a)}>Open in {a.name}</button>
+          {/each}
+          <button class="btn" disabled={busy} onclick={() => openWeb("adminer", "Adminer")}>Open in Adminer</button>
+          <button class="btn" disabled={busy} onclick={() => openWeb("phpmyadmin", "phpMyAdmin")}>Open in phpMyAdmin</button>
+        </div>
+        <p class="muted small">Adminer and phpMyAdmin open in your browser. The first time, Portside adds DDEV's official add-on for it to the site.</p>
       {:else if details}
         <p class="muted">Start the site to see how to connect.</p>
       {:else}

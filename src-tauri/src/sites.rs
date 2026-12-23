@@ -1540,3 +1540,25 @@ mod notes_tests {
         std::fs::remove_dir_all(&root).ok();
     }
 }
+
+#[cfg(test)]
+mod environment_tests {
+    #[test]
+    fn providers_are_found() {
+        let root = std::env::temp_dir().join(format!("ps-env-{}", std::process::id()));
+        let dir = root.join(".ddev/providers");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("live.yaml"),
+            "db_pull_command:\n  command: x\nfiles_pull_command:\n  command: y\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("rsync.yaml.example"), "db_pull_command:\n").unwrap();
+        std::fs::write(dir.join("README.txt"), "notes").unwrap();
+        let envs = crate::commands::read_environments(&root);
+        assert_eq!(envs.len(), 1);
+        assert_eq!(envs[0].name, "live");
+        assert_eq!(envs[0].can, vec!["db-pull", "files-pull"]);
+        std::fs::remove_dir_all(&root).ok();
+    }
+}

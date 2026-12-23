@@ -18,6 +18,8 @@
   import SaveKitDialog from "./SaveKitDialog.svelte";
   import SiteToolsDialog from "./SiteToolsDialog.svelte";
   import GitDialog from "./GitDialog.svelte";
+  import EnvironmentsDialog from "./EnvironmentsDialog.svelte";
+  import { siteRequests } from "../lib/requests.svelte";
   import { tick } from "svelte";
   import { projectTypeLabel } from "../lib/labels";
   import { ui } from "../lib/mode.svelte";
@@ -140,6 +142,27 @@
   let showTerminal = $state(false);
   let showKit = $state(false);
   let showGit = $state(false);
+  let showEnvironments = $state(false);
+  // Windows asked for from the command palette.
+  $effect(() => {
+    if (siteRequests.current?.site !== project.name) return;
+    const what = siteRequests.take(project.name);
+    const open: Record<string, () => void> = {
+      logs: () => (showLogs = true),
+      snapshots: () => (showSnapshots = true),
+      database: () => (showDatabase = true),
+      settings: () => (showSettings = true),
+      addons: () => (showAddons = true),
+      tools: () => packTools && (showTools = true),
+      git: () => (showGit = true),
+      environments: () => (showEnvironments = true),
+      terminal: () => running && (showTerminal = true),
+      backup: () => backup(),
+      details: () => (showDetails = true),
+      note: () => ((noteText = note), (editingNote = true)),
+    };
+    if (what) open[what]?.();
+  });
   let showTools = $state(false);
   // Lists and forms from switched-on Packs for this kind of site.
   let packTools = $state<SiteToolsView | null>(null);
@@ -319,6 +342,7 @@
             <button role="menuitem" onclick={() => choose(() => (showTools = true))}>Tools…</button>
           {/if}
           <button role="menuitem" onclick={() => choose(() => (showGit = true))}>Git…</button>
+          <button role="menuitem" onclick={() => choose(() => (showEnvironments = true))}>Environments…</button>
           <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
           <button role="menuitem" onclick={() => choose(() => (showTerminal = true))} disabled={!running}>Terminal…</button>
           <button role="menuitem" onclick={() => choose(() => ((noteText = note), (editingNote = true)))}>{note ? "Edit note" : "Add a note"}</button>
@@ -358,6 +382,9 @@
       canLogin={loginTypes.includes((project.type ?? "").toLowerCase())}
       onClose={() => (showTools = false)}
     />
+  {/if}
+  {#if showEnvironments}
+    <EnvironmentsDialog {project} onClose={() => (showEnvironments = false)} />
   {/if}
   {#if showGit}
     <GitDialog {project} onClose={() => (showGit = false)} />

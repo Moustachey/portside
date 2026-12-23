@@ -16,6 +16,7 @@
   import Tour from "./components/Tour.svelte";
   import type { Command } from "./lib/palette";
   import { copyText } from "./lib/clipboard";
+  import { siteRequests, type SiteWindow } from "./lib/requests.svelte";
 
   type View = "sites" | "health" | "settings";
   let view = $state<View>("sites");
@@ -76,6 +77,29 @@
       } else {
         list.push({ id: `start-${p.name}`, label: "Start", hint: p.name, run: () => siteAction(p, "start", "Starting") });
       }
+      const windows: [SiteWindow, string, string][] = [
+        ["snapshots", "Snapshots…", "database backup restore"],
+        ["database", "Database…", "export import adminer phpmyadmin"],
+        ["settings", "Site settings…", "php version node xdebug limits"],
+        ["addons", "Add-ons…", "ddev addon"],
+        ["tools", "Tools…", "plugins themes users actions library licences"],
+        ["git", "Git…", "commit push pull branch"],
+        ["environments", "Environments…", "pull push live staging"],
+        ["backup", "Back up to a folder…", "export archive"],
+        ["details", "Where's my stuff?", "files database location"],
+        ["note", "Add a note", "notes"],
+      ];
+      if (running) windows.unshift(["logs", "Logs", "errors"], ["terminal", "Terminal…", "shell ssh"]);
+      for (const [what, label, keywords] of windows) {
+        list.push({ id: `${what}-${p.name}`, label, hint: p.name, keywords, run: () => ((view = "sites"), siteRequests.open(p.name, what)) });
+      }
+      list.push({
+        id: `pin-${p.name}`,
+        label: pinned.includes(p.name) ? "Unpin" : "Pin to top",
+        hint: p.name,
+        keywords: "favourite star",
+        run: () => togglePin(p.name),
+      });
       list.push({ id: `folder-${p.name}`, label: "Open folder", hint: p.name, keywords: "files finder explorer", run: () => attempt(() => api.openProjectFolder(p.name)) });
       list.push({ id: `editor-${p.name}`, label: "Open in editor", hint: p.name, keywords: "code", run: () => attempt(() => api.openInEditor(p.name)) });
       if (url)

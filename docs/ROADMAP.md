@@ -70,11 +70,14 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Licence keys: save once (in the system keychain) and add to sites, where a Pack supports it
 - [x] Site cards show when a running site's home page answers with an error
 - [x] Laravel Pack: quick actions (migrations, caches, seeding) and a list of routes
+- [x] Environments, first step: pull a database and files from (or push to) environments set up with DDEV's own hosting connections, with a snapshot first and a typed confirmation for pushes
+- [x] Open a site's database in Adminer or phpMyAdmin in your browser
+- [x] Every site window (snapshots, database, Git, tools and more) from the command palette
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next
 
-- Environments (local, staging, live) with safe deploys
+- Environments: set up staging and live with a simple form, and deploy safely
 - More platform Packs (starters, admin links and tools for popular frameworks and CMSs)
 
 ## Later

@@ -3576,3 +3576,154 @@ pub async fn licence_apply(
 pub async fn site_statuses(urls: Vec<String>) -> BTreeMap<String, u16> {
     crate::mail::statuses(urls).await
 }
+
+/// DDEV's own hosting connections ("providers") a site has, from
+/// `.ddev/providers/*.yaml` (examples and DDEV's notes are left out).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Environment {
+    pub name: String,
+    /// What the file can do: "db-pull", "files-pull", "db-push", "files-push".
+    pub can: Vec<String>,
+}
+
+pub fn read_environments(dir: &std::path::Path) -> Vec<Environment> {
+    let mut out: Vec<Environment> = std::fs::read_dir(dir.join(".ddev").join("providers"))
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let file = e.file_name().into_string().ok()?;
+            let name = file.strip_suffix(".yaml")?.to_string();
+            if name.is_empty() || name.contains('.') || !ddev::validate_project_name(&name).is_ok()
+            {
+                return None;
+            }
+            let yaml = std::fs::read_to_string(e.path()).ok()?;
+            let has = |key: &str| {
+                yaml.lines()
+                    .any(|l| l.trim_end().starts_with(&format!("{key}:")))
+            };
+            let can: Vec<String> = [
+                ("db_pull_command", "db-pull"),
+                ("files_pull_command", "files-pull"),
+                ("db_push_command", "db-push"),
+                ("files_push_command", "files-push"),
+            ]
+            .iter()
+            .filter(|(k, _)| has(k))
+            .map(|(_, v)| v.to_string())
+            .collect();
+            (!can.is_empty()).then_some(Environment { name, can })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+#[tauri::command]
+pub async fn site_environments(
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<Vec<Environment>> {
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    Ok(read_environments(&dir))
+}
+
+/// Pull from (or, with `push`, push to) one of the site's DDEV providers:
+/// `what` is "db", "files" or "both". Pulling takes a database snapshot
+/// first. Pushing changes the other environment, so the UI asks for the
+/// site name before calling this with `confirm` set to it.
+#[tauri::command]
+pub async fn environment_sync(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    environment: String,
+    what: String,
+    push: bool,
+    confirm: Option<String>,
+) -> AppResult<JobStarted> {
+    sandbox_allows(&app, &name, "changed")?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let env = read_environments(&dir)
+        .into_iter()
+        .find(|e| e.name == environment)
+        .ok_or_else(|| {
+            AppError::InvalidSettings("That environment isn't set up for this site.".into())
+        })?;
+    if push && confirm.as_deref() != Some(name.as_str()) {
+        return Err(AppError::InvalidSettings(
+            "Type the site name to confirm the push.".into(),
+        ));
+    }
+    let verb = if push { "push" } else { "pull" };
+    let skip = match what.as_str() {
+        "db" => Some("--skip-files"),
+        "files" => Some("--skip-db"),
+        "both" => None,
+        _ => {
+            return Err(AppError::InvalidSettings(
+                "Choose the database, files or both.".into(),
+            ))
+        }
+    };
+    let needs = |part: &str| env.can.iter().any(|c| c == &format!("{part}-{verb}"));
+    if (what != "files" && !needs("db")) || (what != "db" && !needs("files")) {
+        return Err(AppError::InvalidSettings(format!(
+            "{environment} can't {verb} that."
+        )));
+    }
+    let mut steps = vec![ddev::Step::new(&["start", "-y"]).in_dir(&dir)];
+    if !push && what != "files" {
+        prune_auto_snapshots(&app, &state, &name, &dir);
+        let snap = format!("{name}_before-pull_{}", crate::dbtools::now_secs());
+        steps.push(ddev::Step::new(&["snapshot", &format!("--name={snap}")]).in_dir(&dir));
+    }
+    let mut args = vec![verb, environment.as_str(), "-y"];
+    if let Some(flag) = skip {
+        args.push(flag);
+    }
+    steps.push(ddev::Step::new(&args).in_dir(&dir));
+    log::info!("{name}: {verb} {what} with {environment}");
+    start_job(&app, bin, steps)
+}
+
+/// Open the site's database in a web database tool (Adminer or
+/// phpMyAdmin), adding DDEV's official add-on for it first if needed.
+#[tauri::command]
+pub async fn open_db_web(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    tool: String,
+) -> AppResult<JobStarted> {
+    let (addon, command) = match tool.as_str() {
+        "adminer" => ("ddev/ddev-adminer", "adminer"),
+        "phpmyadmin" => ("ddev/ddev-phpmyadmin", "phpmyadmin"),
+        _ => {
+            return Err(AppError::InvalidSettings(
+                "Pick Adminer or phpMyAdmin.".into(),
+            ))
+        }
+    };
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let installed = dir
+        .join(".ddev")
+        .join(format!("docker-compose.{command}.yaml"))
+        .exists();
+    let mut steps = Vec::new();
+    if !installed {
+        sandbox_allows(&app, &name, "changed")?;
+        steps.push(ddev::Step::new(&["add-on", "get", addon]).in_dir(&dir));
+        steps.push(ddev::Step::new(&["restart"]).in_dir(&dir));
+    } else {
+        steps.push(ddev::Step::new(&["start", "-y"]).in_dir(&dir));
+    }
+    steps.push(ddev::Step::new(&[command]).in_dir(&dir));
+    log::info!("{name}: opening {command}");
+    start_job(&app, bin, steps)
+}
