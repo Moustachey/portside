@@ -802,3 +802,33 @@ mod phpstorm_tests {
         assert_eq!(host_of("https://blog.local:8443/x"), "blog.local");
     }
 }
+
+/// "YYYYMMDD-HHMM" (UTC) for file names.
+pub fn date_stamp(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    // Civil date from days since 1970 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}{m:02}{d:02}-{:02}{:02}",
+        rem / 3600,
+        (rem % 3600) / 60
+    )
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    #[test]
+    fn date_stamp_is_right() {
+        assert_eq!(super::date_stamp(0), "19700101-0000");
+        assert_eq!(super::date_stamp(1_798_065_000), "20261223-2230");
+    }
+}

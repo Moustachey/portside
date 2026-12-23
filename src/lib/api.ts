@@ -575,6 +575,11 @@ export const api = {
   /** Log in as the saved admin, or as `user` ("Log in as"). */
   adminLogin: (name: string, user?: string) => invoke<string>("admin_login", { name, user: user ?? null }),
   siteTools: (kind: string) => invoke<SiteToolsView>("site_tools", { kind }),
+  siteExtras: (folders: Record<string, string>) =>
+    invoke<{ notes: Record<string, string>; branches: Record<string, string> }>("site_extras", { folders }),
+  setSiteNote: (name: string, note: string) => invoke<void>("set_site_note", { name, note }),
+  backupSite: (name: string, folder: string, stamp: string) =>
+    invoke<{ job: JobStarted; files: string; database: string }>("backup_site", { name, folder, stamp }),
   siteActionRun: (name: string, action: string) => invoke<JobStarted>("site_action_run", { name, action }),
   libraryList: () => invoke<LibraryItem[]>("library_list"),
   libraryAdd: (paths: string[]) => invoke<LibraryItem[]>("library_add", { paths }),

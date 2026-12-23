@@ -1,5 +1,6 @@
 <script lang="ts">
   import { copyText } from "../lib/clipboard";
+  import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { api, errorMessage, type Action, type Project, type SiteLogin, type SiteToolsView } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
   import StatusBadge from "./StatusBadge.svelte";
@@ -27,13 +28,48 @@
     adminLinks = {},
     loginTypes = [],
     onRefresh,
+    note = "",
+    branch = undefined,
+    onNoteChanged,
   }: {
     project: Project;
     onError: (msg: string) => void;
     adminLinks?: Record<string, string>;
     loginTypes?: string[];
     onRefresh?: () => void;
+    /** The person's own note about the site. */
+    note?: string;
+    /** Checked-out Git branch; undefined when the folder isn't a repository. */
+    branch?: string;
+    onNoteChanged?: () => void;
   } = $props();
+
+  let editingNote = $state(false);
+  let noteText = $state("");
+  async function saveNote(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      await api.setSiteNote(project.name, noteText);
+      editingNote = false;
+      onNoteChanged?.();
+    } catch (err) {
+      onError(errorMessage(err));
+    }
+  }
+
+  async function backup() {
+    const folder = await pickFolder({ directory: true, multiple: false, title: `Back up ${project.name} to…` });
+    if (typeof folder !== "string") return;
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+    try {
+      const b = await api.backupSite(project.name, folder, stamp);
+      jobs.add(b.job, `Backing up ${project.name}`, { project: project.name });
+    } catch (err) {
+      onError(errorMessage(err));
+    }
+  }
 
   const running = $derived(project.status.toLowerCase().startsWith("running"));
   const busy = $derived(jobs.isBusy(project.name));
@@ -190,8 +226,19 @@
       <h3>{project.name}</h3>
       <StatusBadge status={busy ? "working" : project.status} />
     </div>
-    <span class="type muted">{projectTypeLabel(project.type)}</span>
+    <span class="type muted">
+      {projectTypeLabel(project.type)}{#if branch !== undefined}<span class="branch mono" title="Git branch">{branch || "detached"}</span>{/if}
+    </span>
   </header>
+  {#if editingNote}
+    <form class="note-edit" onsubmit={saveNote}>
+      <input type="text" bind:value={noteText} maxlength="500" placeholder="A note about this site" aria-label="Note" />
+      <button class="btn" type="submit">Save</button>
+      <button class="btn btn-ghost" type="button" onclick={() => (editingNote = false)}>Cancel</button>
+    </form>
+  {:else if note}
+    <button class="note muted" onclick={() => ((noteText = note), (editingNote = true))} title="Edit note">{note}</button>
+  {/if}
 
   {#if url}
     <button class="link mono" onclick={() => open(url)} disabled={!running} title="Open in your browser">
@@ -255,6 +302,8 @@
           <button role="menuitem" onclick={() => choose(() => (showGit = true))}>Git…</button>
           <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
           <button role="menuitem" onclick={() => choose(() => (showTerminal = true))} disabled={!running}>Terminal…</button>
+          <button role="menuitem" onclick={() => choose(() => ((noteText = note), (editingNote = true)))}>{note ? "Edit note" : "Add a note"}</button>
+          <button role="menuitem" onclick={() => choose(backup)} disabled={busy}>Back up to a folder…</button>
           <button role="menuitem" onclick={() => choose(() => (showDuplicate = true))} disabled={busy}>Copy site…</button>
           <button role="menuitem" onclick={() => choose(() => (showKit = true))} disabled={busy}>Save as Kit…</button>
           <button role="menuitem" onclick={() => choose(() => (showRename = true))} disabled={busy}>
@@ -411,5 +460,40 @@
   }
   footer {
     margin-top: var(--ps-space-1);
+  }
+  .branch {
+    margin-left: var(--ps-space-2);
+    padding: 0 6px;
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-surface-2);
+    font-size: var(--ps-font-size-sm);
+  }
+  .note {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: var(--ps-font-size-sm);
+    cursor: text;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .note-edit {
+    display: flex;
+    gap: var(--ps-space-2);
+  }
+  .note-edit input {
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    padding: 4px 8px;
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-surface);
+    color: var(--ps-text);
   }
 </style>

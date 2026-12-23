@@ -61,6 +61,9 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Optional snapshot when stopping a site
 - [x] Library: keep files (such as downloaded extensions) and install them into sites, where a Pack supports it
 - [x] Packs can add one-click actions for existing sites
+- [x] Back up a site to a folder (files and database), ready for "From a backup"
+- [x] Run a quick action on several sites at once
+- [x] Notes on sites (searchable) and the Git branch on each site card
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next

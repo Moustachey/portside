@@ -8,6 +8,7 @@
   import AddFolderDialog from "../components/AddFolderDialog.svelte";
   import { copyText } from "../lib/clipboard";
   import NewSiteDialog from "../components/NewSiteDialog.svelte";
+  import BulkActionDialog from "../components/BulkActionDialog.svelte";
 
   let {
     projects,
@@ -73,10 +74,33 @@
     setTimeout(() => (copied = false), 1500);
   }
 
+  // Notes and Git branches, kept outside DDEV.
+  let notes = $state<Record<string, string>>({});
+  let branches = $state<Record<string, string>>({});
+  let bulk = $state(false);
+  async function loadExtras() {
+    const folders = Object.fromEntries(projects.map((p) => [p.name, p.approot]));
+    try {
+      const x = await api.siteExtras(folders);
+      notes = x.notes;
+      branches = x.branches;
+    } catch {
+      // Optional extras: the list works without them.
+    }
+  }
+  $effect(() => {
+    // Reload when the list of sites changes.
+    void projects.map((p) => p.name + p.approot).join();
+    loadExtras();
+  });
+
   let filter = $state("");
   const shown = $derived(
     projects
-      .filter((p) => p.name.toLowerCase().includes(filter.trim().toLowerCase()))
+      .filter((p) => {
+        const q = filter.trim().toLowerCase();
+        return !q || p.name.toLowerCase().includes(q) || (notes[p.name] ?? "").toLowerCase().includes(q);
+      })
       .sort((a, b) => Number(b.status === "running") - Number(a.status === "running") || a.name.localeCompare(b.name)),
   );
   // Only "DDEV not found" offers to install it; other errors are shown as they are.
@@ -96,8 +120,9 @@
       <button class="btn btn-primary" data-tour="new-site" onclick={() => (creating = true)}>New site</button>
       <button class="btn" onclick={addFolder} disabled={scanning}>{scanning ? "Looking…" : "Add folder…"}</button>
       <label class="visually-hidden" for="site-filter">Filter sites</label>
-      <input id="site-filter" class="search" placeholder="Filter sites" bind:value={filter} />
+      <input id="site-filter" class="search" placeholder="Filter sites and notes" bind:value={filter} />
       <button class="btn" onclick={onRefresh} disabled={loading}>{loading ? "Refreshing…" : "Refresh"}</button>
+      <button class="btn" onclick={() => (bulk = true)} disabled={projects.length < 2}>Run on several…</button>
       <button class="btn" onclick={() => onGlobalAction("stop-all")} disabled={runningCount === 0}>Stop all</button>
       <button class="btn" onclick={() => onGlobalAction("poweroff")}>Power off DDEV</button>
     </div>
@@ -116,6 +141,10 @@
         <button class="btn btn-ghost" onclick={() => (newLogin = null)} aria-label="Dismiss">✕</button>
       </div>
     </div>
+  {/if}
+
+  {#if bulk}
+    <BulkActionDialog {projects} onClose={() => (bulk = false)} />
   {/if}
 
   {#if scanResult}
@@ -184,7 +213,16 @@
     {#if projects.length}
       <div class="grid">
         {#each shown as project (project.name)}
-          <SiteCard {project} {onError} {adminLinks} {loginTypes} {onRefresh} />
+          <SiteCard
+            {project}
+            {onError}
+            {adminLinks}
+            {loginTypes}
+            {onRefresh}
+            note={notes[project.name] ?? ""}
+            branch={branches[project.name]}
+            onNoteChanged={loadExtras}
+          />
         {/each}
       </div>
     {/if}
@@ -200,7 +238,16 @@
   {:else}
     <div class="grid">
       {#each shown as project (project.name)}
-        <SiteCard {project} {onError} {adminLinks} {loginTypes} {onRefresh} />
+        <SiteCard
+          {project}
+          {onError}
+          {adminLinks}
+          {loginTypes}
+          {onRefresh}
+          note={notes[project.name] ?? ""}
+          branch={branches[project.name]}
+          onNoteChanged={loadExtras}
+        />
       {/each}
     </div>
   {/if}

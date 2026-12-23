@@ -3314,3 +3314,103 @@ pub async fn library_install(
     log::info!("{name}: installing {file} ({})", def.id);
     start_job(&app, bin, steps)
 }
+
+/// Notes and Git branches for the site list, keyed by site name. Read
+/// from Portside's data and each site's .git/HEAD, so it stays fast.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteExtras {
+    notes: std::collections::BTreeMap<String, String>,
+    branches: std::collections::BTreeMap<String, String>,
+}
+
+#[tauri::command]
+pub async fn site_extras(
+    app: AppHandle,
+    folders: std::collections::BTreeMap<String, String>,
+) -> AppResult<SiteExtras> {
+    let notes = sites::SiteNotes::new(&app.path().app_data_dir()?).all();
+    let branches = tauri::async_runtime::spawn_blocking(move || {
+        folders
+            .into_iter()
+            .filter_map(|(name, dir)| Some((name, sites::git_branch(std::path::Path::new(&dir))?)))
+            .collect()
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))?;
+    Ok(SiteExtras { notes, branches })
+}
+
+#[tauri::command]
+pub fn set_site_note(app: AppHandle, name: String, note: String) -> AppResult<()> {
+    ddev::validate_project_name(&name)?;
+    sites::SiteNotes::new(&app.path().app_data_dir()?).set(&name, &note)
+}
+
+/// Back up a site to a folder: its files as a .tar.gz now, its database
+/// as a .sql.gz in the job that follows. Both can be used with "From a
+/// backup". The site itself isn't changed.
+#[tauri::command]
+pub async fn backup_site(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    folder: String,
+    stamp: Option<String>,
+) -> AppResult<BackupStarted> {
+    let out_dir = PathBuf::from(&folder);
+    if !out_dir.is_dir() {
+        return Err(AppError::InvalidSettings(
+            "Pick a folder for the backup.".into(),
+        ));
+    }
+    let bin = ddev_binary(&state)?;
+    let (project, src) = site_folder(&bin, &name).await?;
+    if out_dir.starts_with(&src) {
+        return Err(AppError::InvalidSettings(
+            "Pick a folder outside the site.".into(),
+        ));
+    }
+    // The person's local time from the app, or UTC.
+    let stamp = stamp
+        .filter(|s| {
+            s.len() == 13
+                && s.chars()
+                    .enumerate()
+                    .all(|(i, c)| if i == 8 { c == '-' } else { c.is_ascii_digit() })
+        })
+        .unwrap_or_else(|| crate::dbtools::date_stamp(crate::dbtools::now_secs()));
+    let files = out_dir.join(format!("{name}-{stamp}-files.tar.gz"));
+    let (from, to) = (src.clone(), files.clone());
+    let count =
+        tauri::async_runtime::spawn_blocking(move || crate::backup::archive_site(&from, &to))
+            .await
+            .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))??;
+    let yaml = std::fs::read_to_string(src.join(".ddev").join("config.yaml")).unwrap_or_default();
+    let mut database = String::new();
+    let steps = if sites::uses_database(&yaml) {
+        let db = out_dir.join(format!("{name}-{stamp}-database.sql.gz"));
+        database = db.display().to_string();
+        let inside = ddev_path(&bin, &database)?;
+        vec![
+            ddev::Step::new(&["start", "-y"]).in_dir(&src),
+            ddev::Step::new(&["export-db", &format!("--file={inside}")]).in_dir(&src),
+        ]
+    } else {
+        vec![ddev::Step::new(&["describe", &project.name]).in_dir(&src)]
+    };
+    log::info!("{name}: backup to {} ({count} files)", out_dir.display());
+    Ok(BackupStarted {
+        job: start_job(&app, bin, steps)?,
+        files: files.display().to_string(),
+        database,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupStarted {
+    job: JobStarted,
+    files: String,
+    database: String,
+}

@@ -1429,3 +1429,76 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
+
+/// Short notes the person keeps about their sites (site name to text), in
+/// Portside's data folder. Nothing is written into the site.
+pub struct SiteNotes {
+    path: PathBuf,
+}
+
+impl SiteNotes {
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            path: data_dir.join("site-notes.json"),
+        }
+    }
+
+    pub fn all(&self) -> std::collections::BTreeMap<String, String> {
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn set(&self, site: &str, note: &str) -> AppResult<()> {
+        let mut all = self.all();
+        let note: String = note.trim().chars().take(500).collect();
+        if note.is_empty() {
+            all.remove(site);
+        } else {
+            all.insert(site.to_string(), note);
+        }
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&self.path, serde_json::to_string_pretty(&all)?)?;
+        Ok(())
+    }
+}
+
+/// The checked-out Git branch of a folder, read from .git/HEAD (no Git
+/// needed). None when it isn't a repository; "" for a detached HEAD.
+pub fn git_branch(folder: &Path) -> Option<String> {
+    let head = std::fs::read_to_string(folder.join(".git").join("HEAD")).ok()?;
+    Some(
+        head.trim()
+            .strip_prefix("ref: refs/heads/")
+            .unwrap_or("")
+            .to_string(),
+    )
+}
+
+#[cfg(test)]
+mod notes_tests {
+    use super::*;
+
+    #[test]
+    fn notes_and_branch() {
+        let root = std::env::temp_dir().join(format!("ps-notes-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let notes = SiteNotes::new(&root);
+        notes.set("blog", " client: Acme ").unwrap();
+        assert_eq!(
+            notes.all().get("blog").map(String::as_str),
+            Some("client: Acme")
+        );
+        notes.set("blog", "").unwrap();
+        assert!(notes.all().is_empty());
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(git_branch(&root).as_deref(), Some("main"));
+        std::fs::write(root.join(".git/HEAD"), "abc123\n").unwrap();
+        assert_eq!(git_branch(&root).as_deref(), Some(""));
+        assert!(git_branch(&root.join("nope")).is_none());
+        std::fs::remove_dir_all(&root).ok();
+    }
+}
