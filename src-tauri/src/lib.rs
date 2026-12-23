@@ -4,6 +4,7 @@
 // catch real dead code; this keeps macOS-only builds from failing on it.
 #![cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
 
+mod addons;
 mod apps;
 mod commands;
 mod dbtools;
@@ -194,6 +195,14 @@ pub fn run() {
             commands::site_config,
             commands::pack_site_settings,
             commands::apply_pack_setting,
+            commands::xdebug_status,
+            commands::set_xdebug,
+            commands::addons_installed,
+            commands::addons_available,
+            commands::addon_install,
+            commands::addon_remove,
+            commands::global_settings,
+            commands::set_global_settings,
             commands::set_site_config,
             commands::set_site_browser,
             commands::rename_site,

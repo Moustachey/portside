@@ -817,6 +817,206 @@ pub async fn apply_pack_setting(
     start_job(&app, bin, steps)
 }
 
+/// Is Xdebug on for this site? Only known while it runs.
+#[tauri::command]
+pub async fn xdebug_status(state: State<'_, SettingsState>, name: String) -> AppResult<bool> {
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    if !project.status.to_lowercase().starts_with("running") {
+        return Ok(false);
+    }
+    let run = crate::process::ddev_command(&bin, Some(&dir))
+        .args(["xdebug", "status"])
+        .output();
+    match tokio::time::timeout(std::time::Duration::from_secs(30), run).await {
+        Ok(Ok(o)) => {
+            let text = crate::process::decode(&o.stdout).to_lowercase();
+            Ok(text.contains("enabled") && !text.contains("disabled"))
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Turn Xdebug on or off (until the site restarts).
+#[tauri::command]
+pub async fn set_xdebug(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    on: bool,
+) -> AppResult<JobStarted> {
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let steps = vec![
+        ddev::Step::new(&["start", "-y"]).in_dir(&dir),
+        ddev::Step::new(&["xdebug", if on { "on" } else { "off" }]).in_dir(&dir),
+    ];
+    start_job(&app, bin, steps)
+}
+
+async fn ddev_json(
+    bin: &std::path::Path,
+    dir: Option<&std::path::Path>,
+    args: &[&str],
+) -> AppResult<String> {
+    let run = crate::process::ddev_command(bin, dir).args(args).output();
+    match tokio::time::timeout(std::time::Duration::from_secs(60), run).await {
+        Ok(Ok(o)) => Ok(crate::process::decode(&o.stdout)),
+        Ok(Err(e)) => Err(AppError::Io(e)),
+        Err(_) => Err(AppError::Fix(
+            "DDEV took too long to answer. Check your internet connection, then try again.".into(),
+        )),
+    }
+}
+
+/// Add-ons installed in a site.
+#[tauri::command]
+pub async fn addons_installed(
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<Vec<crate::addons::AddOn>> {
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let out = ddev_json(&bin, Some(&dir), &["add-on", "list", "--installed", "-j"]).await?;
+    Ok(crate::addons::parse_list(&out))
+}
+
+/// Add-ons in DDEV's registry (official ones, or all with `all`).
+#[tauri::command]
+pub async fn addons_available(
+    state: State<'_, SettingsState>,
+    all: bool,
+) -> AppResult<Vec<crate::addons::AddOn>> {
+    let bin = ddev_binary(&state)?;
+    let mut args = vec!["add-on", "list", "-j"];
+    if all {
+        args.push("--all");
+    }
+    let out = ddev_json(&bin, None, &args).await?;
+    let list = crate::addons::parse_list(&out);
+    if list.is_empty() {
+        return Err(AppError::Fix(
+            "Portside couldn't load the list of add-ons. Check your internet connection, then try again.".into(),
+        ));
+    }
+    Ok(list)
+}
+
+/// Install an add-on into a site, then restart it if it's running.
+#[tauri::command]
+pub async fn addon_install(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    repo: String,
+) -> AppResult<JobStarted> {
+    if !crate::addons::valid_repo(&repo) {
+        return Err(AppError::InvalidSettings(
+            "That add-on name isn't valid.".into(),
+        ));
+    }
+    sandbox_allows(&app, &name, "given add-ons")?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let mut steps = vec![ddev::Step::new(&["add-on", "get", &repo]).in_dir(&dir)];
+    if project.status.to_lowercase().starts_with("running") {
+        steps.push(ddev::Step::new(&["restart"]).in_dir(&dir));
+    }
+    log::info!("{name}: installing add-on {repo}");
+    start_job(&app, bin, steps)
+}
+
+/// Remove an add-on from a site, then restart it if it's running.
+#[tauri::command]
+pub async fn addon_remove(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    addon: String,
+) -> AppResult<JobStarted> {
+    if !crate::addons::valid_name(&addon) {
+        return Err(AppError::InvalidSettings(
+            "That add-on name isn't valid.".into(),
+        ));
+    }
+    sandbox_allows(&app, &name, "changed")?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let mut steps = vec![ddev::Step::new(&["add-on", "remove", &addon]).in_dir(&dir)];
+    if project.status.to_lowercase().starts_with("running") {
+        steps.push(ddev::Step::new(&["restart"]).in_dir(&dir));
+    }
+    log::info!("{name}: removing add-on {addon}");
+    start_job(&app, bin, steps)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalView {
+    #[serde(flatten)]
+    settings: crate::addons::GlobalSettings,
+    /// Dev sandbox: ports come from the developer's own DDEV at start.
+    ports_locked: bool,
+}
+
+/// DDEV's global settings (the sandbox's own in development builds).
+#[tauri::command]
+pub async fn global_settings(state: State<'_, SettingsState>) -> AppResult<GlobalView> {
+    let bin = ddev_binary(&state)?;
+    let out = crate::process::capture_ddev(&bin, &["config", "global"]).await?;
+    Ok(GlobalView {
+        settings: crate::addons::parse_global(&format!("{}\n{}", out.stdout, out.stderr)),
+        ports_locked: crate::devmode::sandbox_home().is_some() && !crate::wsl::active(),
+    })
+}
+
+/// Change DDEV's global settings (only what changed).
+#[tauri::command]
+pub async fn set_global_settings(
+    state: State<'_, SettingsState>,
+    settings: crate::addons::GlobalSettings,
+) -> AppResult<String> {
+    let next = settings;
+    if !crate::addons::valid_port(&next.router_http_port)
+        || !crate::addons::valid_port(&next.router_https_port)
+    {
+        return Err(AppError::InvalidSettings(
+            "Ports are numbers from 1 to 65535.".into(),
+        ));
+    }
+    if next.router_http_port == next.router_https_port {
+        return Err(AppError::InvalidSettings(
+            "The two ports must be different.".into(),
+        ));
+    }
+    if !["none", "mutagen"].contains(&next.performance_mode.as_str()) {
+        return Err(AppError::InvalidSettings(
+            "Pick a file sync option from the list.".into(),
+        ));
+    }
+    let bin = ddev_binary(&state)?;
+    let out = crate::process::capture_ddev(&bin, &["config", "global"]).await?;
+    let now = crate::addons::parse_global(&format!("{}\n{}", out.stdout, out.stderr));
+    let mut flags = crate::addons::global_args(&now, &next);
+    if crate::devmode::sandbox_home().is_some() && !crate::wsl::active() {
+        // The sandbox copies ports from the developer's own DDEV each start.
+        flags.retain(|f| !f.starts_with("--router-"));
+    }
+    if flags.is_empty() {
+        return Ok("Nothing has changed.".into());
+    }
+    let mut args = vec!["config", "global"];
+    args.extend(flags.iter().map(String::as_str));
+    log::info!("ddev global settings: {}", flags.join(" "));
+    let out = crate::process::capture_ddev(&bin, &args).await?;
+    if out.success {
+        Ok("Saved. Restart your sites to use the new settings.".into())
+    } else {
+        log::warn!("ddev config global failed: {}", out.stderr.trim());
+        Err(AppError::Fix(ddev::first_line(&out.stderr)))
+    }
+}
+
 fn packs_dir(app: &AppHandle) -> AppResult<PathBuf> {
     Ok(app.path().app_data_dir()?.join("packs"))
 }

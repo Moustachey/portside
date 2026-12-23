@@ -121,6 +121,102 @@
   }
 }
 
+/* Accent colours (Settings > Appearance). Blue is the default above. */
+:root {
+  /* Swatches in Settings: each shows its own accent, in any theme. */
+  --ps-swatch-blue: #1c5c96;
+  --ps-swatch-green: #1f7a4d;
+  --ps-swatch-orange: #b45309;
+  --ps-swatch-pink: #be185d;
+  --ps-swatch-purple: #6b46c1;
+  --ps-swatch-slate: #3f4b5b;
+}
+:root[data-accent="green"] {
+  --ps-accent: #1f7a4d;
+  --ps-accent-contrast: #ffffff;
+  --ps-accent-soft: #dcefe4;
+}
+:root[data-accent="green"][data-theme="dark"] {
+  --ps-accent: #5cc391;
+  --ps-accent-contrast: #0b1a12;
+  --ps-accent-soft: #1b3a2a;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="green"]:not([data-theme="light"]) {
+    --ps-accent: #5cc391;
+    --ps-accent-contrast: #0b1a12;
+    --ps-accent-soft: #1b3a2a;
+  }
+}
+:root[data-accent="orange"] {
+  --ps-accent: #b45309;
+  --ps-accent-contrast: #ffffff;
+  --ps-accent-soft: #fbead6;
+}
+:root[data-accent="orange"][data-theme="dark"] {
+  --ps-accent: #f0a35c;
+  --ps-accent-contrast: #24140a;
+  --ps-accent-soft: #43301d;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="orange"]:not([data-theme="light"]) {
+    --ps-accent: #f0a35c;
+    --ps-accent-contrast: #24140a;
+    --ps-accent-soft: #43301d;
+  }
+}
+:root[data-accent="pink"] {
+  --ps-accent: #be185d;
+  --ps-accent-contrast: #ffffff;
+  --ps-accent-soft: #fbe1ec;
+}
+:root[data-accent="pink"][data-theme="dark"] {
+  --ps-accent: #f07fb0;
+  --ps-accent-contrast: #26101a;
+  --ps-accent-soft: #45202f;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="pink"]:not([data-theme="light"]) {
+    --ps-accent: #f07fb0;
+    --ps-accent-contrast: #26101a;
+    --ps-accent-soft: #45202f;
+  }
+}
+:root[data-accent="purple"] {
+  --ps-accent: #6b46c1;
+  --ps-accent-contrast: #ffffff;
+  --ps-accent-soft: #ebe4fa;
+}
+:root[data-accent="purple"][data-theme="dark"] {
+  --ps-accent: #a98cf0;
+  --ps-accent-contrast: #150d26;
+  --ps-accent-soft: #2e2448;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="purple"]:not([data-theme="light"]) {
+    --ps-accent: #a98cf0;
+    --ps-accent-contrast: #150d26;
+    --ps-accent-soft: #2e2448;
+  }
+}
+:root[data-accent="slate"] {
+  --ps-accent: #3f4b5b;
+  --ps-accent-contrast: #ffffff;
+  --ps-accent-soft: #e3e7ec;
+}
+:root[data-accent="slate"][data-theme="dark"] {
+  --ps-accent: #a3b1c2;
+  --ps-accent-contrast: #12161b;
+  --ps-accent-soft: #2b333d;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-accent="slate"]:not([data-theme="light"]) {
+    --ps-accent: #a3b1c2;
+    --ps-accent-contrast: #12161b;
+    --ps-accent-soft: #2b333d;
+  }
+}
+
 /* Pro mode: a denser layout. Only spacing changes. */
 :root[data-mode="pro"] {
   --ps-space-3: 10px;

@@ -17,6 +17,18 @@
   let saving = $state(false);
   let packSettings = $state<PackSetting[]>([]);
   let packPick = $state<Record<string, string>>({});
+  let xdebug = $state<boolean | null>(null);
+
+  async function toggleXdebug(on: boolean) {
+    try {
+      jobs.add(await api.setXdebug(project.name, on), `Xdebug ${on ? "on" : "off"} for ${project.name}`, {
+        project: project.name,
+      });
+      xdebug = on;
+    } catch (err) {
+      error = errorMessage(err);
+    }
+  }
   const busy = $derived(jobs.isBusy(project.name));
   const running = $derived(project.status.toLowerCase().startsWith("running"));
 
@@ -50,6 +62,7 @@
       fqdns = cfg.fqdns.join("\n");
       env = cfg.env.join("\n");
       packSettings = await api.packSiteSettings(project.name).catch(() => []);
+      xdebug = await api.xdebugStatus(project.name).catch(() => null);
     } catch (e) {
       error = errorMessage(e);
     }
@@ -131,6 +144,18 @@
         Saved in the site's .ddev/config.yaml{running ? ", then the site restarts" : ""}. Your files and database aren't
         touched.
       </p>
+      <div class="field">
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={!!xdebug}
+            disabled={busy || !running}
+            onchange={(e) => toggleXdebug(e.currentTarget.checked)}
+          />
+          <span>Xdebug (step debugging) <span class="muted small">{running ? "On until the site restarts. Slows the site while on." : "Start the site to use Xdebug."}</span></span>
+        </label>
+      </div>
+
       {#each packSettings as p (p.id)}
         <div class="field">
           <label for="pack-{p.id}">{p.label} <span class="muted">{p.current ? `(now ${p.current})` : running ? "" : "(start the site to see the current one)"}</span></label>
@@ -193,6 +218,14 @@
   }
   textarea {
     resize: vertical;
+  }
+  .check {
+    display: flex;
+    gap: var(--ps-space-2);
+    align-items: flex-start;
+  }
+  .check .small {
+    display: block;
   }
   .row {
     display: flex;

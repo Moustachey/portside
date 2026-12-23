@@ -32,6 +32,10 @@ export interface Settings {
   siteBrowsers: Record<string, string>;
   /** Domain for new sites, e.g. "local"; null means ddev.site. */
   siteDomain: string | null;
+  /** blue, green, orange, pink, purple or slate. */
+  accent: string;
+  /** The person's own CSS, applied after Portside's. */
+  customCss: string;
 }
 
 export interface DiskUse {
@@ -292,6 +296,22 @@ export interface AdminChoice {
   password: string;
 }
 
+export interface AddOn {
+  name: string;
+  repo: string;
+  description: string;
+  version: string;
+  official: boolean;
+  stars: number;
+}
+
+export interface GlobalSettings {
+  routerHttpPort: string;
+  routerHttpsPort: string;
+  performanceMode: string;
+  instrumentation: boolean;
+}
+
 export interface PackSetting {
   id: string;
   label: string;
@@ -337,6 +357,14 @@ export const api = {
     options: Record<string, string> = {},
     email: string | null = null,
   ) => invoke<JobStarted>("resume_site", { name, template, folder, domain, options, email }),
+  xdebugStatus: (name: string) => invoke<boolean>("xdebug_status", { name }),
+  setXdebug: (name: string, on: boolean) => invoke<JobStarted>("set_xdebug", { name, on }),
+  addonsInstalled: (name: string) => invoke<AddOn[]>("addons_installed", { name }),
+  addonsAvailable: (all: boolean) => invoke<AddOn[]>("addons_available", { all }),
+  addonInstall: (name: string, repo: string) => invoke<JobStarted>("addon_install", { name, repo }),
+  addonRemove: (name: string, addon: string) => invoke<JobStarted>("addon_remove", { name, addon }),
+  globalSettings: () => invoke<GlobalSettings & { portsLocked: boolean }>("global_settings"),
+  setGlobalSettings: (settings: GlobalSettings) => invoke<string>("set_global_settings", { settings }),
   packSiteSettings: (name: string) => invoke<PackSetting[]>("pack_site_settings", { name }),
   applyPackSetting: (name: string, id: string, value: string) =>
     invoke<JobStarted>("apply_pack_setting", { name, id, value }),

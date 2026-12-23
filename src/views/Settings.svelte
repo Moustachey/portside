@@ -1,7 +1,8 @@
 <script lang="ts">
   import { copyText } from "../lib/clipboard";
   import { save, open } from "@tauri-apps/plugin-dialog";
-  import { api, errorMessage, type AppInfo, type InstalledApp, type Settings } from "../lib/api";
+  import { api, errorMessage, type AppInfo, type GlobalSettings, type InstalledApp, type Settings } from "../lib/api";
+  import { applyCustomCss } from "../lib/theme";
   import PacksSection from "../components/PacksSection.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
 
@@ -21,6 +22,48 @@
 
   let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
   let apps = $state<{ browsers: InstalledApp[]; editors: InstalledApp[] } | null>(null);
+  const accents = [
+    ["blue", "Blue"],
+    ["green", "Green"],
+    ["orange", "Orange"],
+    ["pink", "Pink"],
+    ["purple", "Purple"],
+    ["slate", "Slate"],
+  ];
+  // svelte-ignore state_referenced_locally
+  let css = $state(settings.customCss);
+
+  // DDEV's own global settings.
+  let ddevGlobal = $state<(GlobalSettings & { portsLocked: boolean }) | null>(null);
+  let ddevDraft = $state<GlobalSettings | null>(null);
+  let ddevMessage = $state<string | null>(null);
+  let ddevError = $state<string | null>(null);
+  let ddevSaving = $state(false);
+  async function loadDdevGlobal() {
+    try {
+      ddevGlobal = await api.globalSettings();
+      ddevDraft = { ...ddevGlobal };
+      ddevError = null;
+    } catch (e) {
+      ddevError = errorMessage(e);
+    }
+  }
+  $effect(() => {
+    loadDdevGlobal();
+  });
+  async function saveDdevGlobal() {
+    if (!ddevDraft) return;
+    ddevSaving = true;
+    ddevMessage = ddevError = null;
+    try {
+      ddevMessage = await api.setGlobalSettings(ddevDraft);
+      await loadDdevGlobal();
+    } catch (e) {
+      ddevError = errorMessage(e);
+    } finally {
+      ddevSaving = false;
+    }
+  }
   $effect(() => {
     api.installedApps().then((a) => (apps = a)).catch(() => (apps = { browsers: [], editors: [] }));
   });
@@ -148,6 +191,30 @@
       </label>
     </fieldset>
     <p class="hint muted">Both can do everything. This only changes what you see first.</p>
+    <fieldset>
+      <legend class="muted">Colour</legend>
+      <div class="swatches">
+        {#each accents as [id, label] (id)}
+          <label class="swatch" title={label}>
+            <input type="radio" name="accent" value={id} checked={settings.accent === id} onchange={() => update({ accent: id })} />
+            <span class="dot" data-accent-preview={id}></span>
+            <span>{label}</span>
+          </label>
+        {/each}
+      </div>
+    </fieldset>
+    <details>
+      <summary>Custom CSS</summary>
+      <p class="hint muted">
+        Restyle Portside with CSS. Override the --ps- variables (for example --ps-accent or --ps-radius) to change the
+        whole app. Clear the box to go back to normal.
+      </p>
+      <textarea class="mono css" rows="6" spellcheck="false" bind:value={css} oninput={() => applyCustomCss(css)} placeholder=":root {'{'} --ps-radius: 4px; {'}'}"></textarea>
+      <p class="row">
+        <button class="btn" onclick={() => update({ customCss: css })} disabled={css === settings.customCss}>Save CSS</button>
+        <button class="btn btn-ghost" onclick={() => ((css = ""), applyCustomCss(""), update({ customCss: "" }))} disabled={!settings.customCss && !css}>Clear</button>
+      </p>
+    </details>
   </section>
 
   <section class="card pad">
@@ -240,6 +307,52 @@
         onchange={(e) => update({ ddevPath: e.currentTarget.value.trim() || null })}
       />
     </label>
+  </section>
+
+  <section class="card pad">
+    <h2>DDEV settings</h2>
+    <p class="muted">Settings DDEV uses for every site{info.sandbox ? " (the dev sandbox's own copy)" : ""}.</p>
+    {#if ddevError}<p class="message error" role="alert">{ddevError}</p>{/if}
+    {#if ddevDraft && ddevGlobal}
+      <div class="pair">
+        <label class="field">
+          <span class="muted">Web port</span>
+          <input class="mono" type="text" inputmode="numeric" bind:value={ddevDraft.routerHttpPort} disabled={ddevGlobal.portsLocked} />
+        </label>
+        <label class="field">
+          <span class="muted">Secure web port</span>
+          <input class="mono" type="text" inputmode="numeric" bind:value={ddevDraft.routerHttpsPort} disabled={ddevGlobal.portsLocked} />
+        </label>
+      </div>
+      {#if ddevGlobal.portsLocked}
+        <p class="hint muted">In the dev sandbox, ports come from your own DDEV settings each time Portside starts.</p>
+      {/if}
+      {#if info.os === "macos" || info.os === "windows"}
+        <label class="field">
+          <span class="muted">Faster file syncing (Mutagen)</span>
+          <select bind:value={ddevDraft.performanceMode}>
+            <option value="none">Off</option>
+            <option value="mutagen">On: faster sites with many files</option>
+          </select>
+        </label>
+      {/if}
+      <label class="check">
+        <input type="checkbox" bind:checked={ddevDraft.instrumentation} />
+        Send anonymous usage data to the DDEV project
+      </label>
+      <p class="row">
+        <button
+          class="btn"
+          onclick={saveDdevGlobal}
+          disabled={ddevSaving || JSON.stringify({ ...ddevDraft, portsLocked: ddevGlobal.portsLocked }) === JSON.stringify(ddevGlobal)}
+        >
+          {ddevSaving ? "Saving…" : "Save DDEV settings"}
+        </button>
+      </p>
+      {#if ddevMessage}<p class="hint" role="status">{ddevMessage}</p>{/if}
+    {:else if !ddevError}
+      <p class="muted">Loading…</p>
+    {/if}
   </section>
 
   <PacksSection onToggled={onPacksChanged} />
@@ -384,6 +497,55 @@
     display: flex;
     flex-direction: column;
     gap: var(--ps-space-2);
+  }
+  .swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ps-space-3);
+  }
+  .swatch {
+    display: flex;
+    align-items: center;
+    gap: var(--ps-space-1);
+  }
+  .dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  /* Fixed preview colours: each swatch shows its own accent, not the current one. */
+  .dot[data-accent-preview="blue"] {
+    background: var(--ps-swatch-blue);
+  }
+  .dot[data-accent-preview="green"] {
+    background: var(--ps-swatch-green);
+  }
+  .dot[data-accent-preview="orange"] {
+    background: var(--ps-swatch-orange);
+  }
+  .dot[data-accent-preview="pink"] {
+    background: var(--ps-swatch-pink);
+  }
+  .dot[data-accent-preview="purple"] {
+    background: var(--ps-swatch-purple);
+  }
+  .dot[data-accent-preview="slate"] {
+    background: var(--ps-swatch-slate);
+  }
+  details summary {
+    cursor: pointer;
+    margin: var(--ps-space-2) 0;
+  }
+  .css {
+    width: 100%;
+    font: inherit;
+    font-family: var(--ps-font-mono);
+    padding: 6px 10px;
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-surface);
+    color: var(--ps-text);
   }
   .pair {
     display: grid;

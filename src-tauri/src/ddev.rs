@@ -59,7 +59,7 @@ pub fn parse_list_output(stdout: &str) -> AppResult<Vec<Project>> {
     Err(AppError::UnexpectedOutput(first_line(stdout)))
 }
 
-fn first_line(s: &str) -> String {
+pub fn first_line(s: &str) -> String {
     s.lines()
         .next()
         .unwrap_or_default()

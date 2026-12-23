@@ -84,7 +84,14 @@ pub struct Settings {
     /// Domain for new sites, e.g. "local" for blog.local. Empty means
     /// DDEV's own (ddev.site). Existing sites keep theirs.
     pub site_domain: Option<String>,
+    /// Accent colour: one of ACCENTS.
+    pub accent: String,
+    /// The person's own CSS, applied after Portside's (theming tokens).
+    pub custom_css: String,
 }
+
+/// Accent colours Portside ships (see tokens.css).
+pub const ACCENTS: &[&str] = &["blue", "green", "orange", "pink", "purple", "slate"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -108,6 +115,8 @@ impl Default for Settings {
             editor: None,
             site_browsers: Default::default(),
             site_domain: None,
+            accent: "blue".into(),
+            custom_css: String::new(),
         }
     }
 }
@@ -119,6 +128,12 @@ impl Settings {
             return Err(AppError::InvalidSettings(
                 "Portside needs to be visible somewhere: keep either the menu bar/tray icon or the Dock/taskbar icon switched on.".into(),
             ));
+        }
+        if !ACCENTS.contains(&self.accent.as_str()) {
+            return Err(AppError::InvalidSettings("Pick a colour from the list.".into()));
+        }
+        if self.custom_css.len() > 50_000 {
+            return Err(AppError::InvalidSettings("Custom CSS is limited to 50,000 characters.".into()));
         }
         if let Some(d) = &self.site_domain {
             if !crate::hosts::valid_tld(d) {
