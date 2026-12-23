@@ -144,10 +144,13 @@
     }
   }
 
+  // svelte-ignore state_referenced_locally
+  let mode = $state<"simple" | "pro">(settings.mode ?? "simple");
+
   async function finish(createSite: boolean) {
     try {
       const fresh = await api.getSettings();
-      const saved = await api.updateSettings({ ...fresh, onboarded: true, sitesFolder: folder || null });
+      const saved = await api.updateSettings({ ...fresh, onboarded: true, sitesFolder: folder || null, mode });
       onDone(saved, createSite);
     } catch (e) {
       error = errorMessage(e);
@@ -382,6 +385,17 @@
           </li>
         {/each}
       </ul>
+      <fieldset class="mode">
+        <legend><strong>How much do you want to see?</strong></legend>
+        <label class="radio">
+          <input type="radio" name="mode" checked={mode === "simple"} onchange={() => (mode = "simple")} />
+          <span>Simple <span class="muted small">Plain labels, details tucked away. Good if you're new to this.</span></span>
+        </label>
+        <label class="radio">
+          <input type="radio" name="mode" checked={mode === "pro"} onchange={() => (mode = "pro")} />
+          <span>Pro <span class="muted small">DDEV commands, full output and a denser layout.</span></span>
+        </label>
+      </fieldset>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="buttons">
         <button class="btn btn-ghost" onclick={() => (step = 2)}>Back</button>
@@ -434,6 +448,28 @@
   }
   .small {
     font-size: var(--ps-font-size-sm);
+  }
+  .mode {
+    border: 0;
+    padding: 0;
+    margin: var(--ps-space-2) 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--ps-space-2);
+  }
+  .mode legend {
+    margin-bottom: var(--ps-space-2);
+  }
+  .radio {
+    display: flex;
+    gap: var(--ps-space-2);
+    align-items: flex-start;
+  }
+  .radio input {
+    margin-top: 3px;
+  }
+  .radio .small {
+    display: block;
   }
   .progress {
     list-style: none;

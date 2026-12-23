@@ -11,6 +11,7 @@
   import DetailsDialog from "./DetailsDialog.svelte";
   import { tick } from "svelte";
   import { projectTypeLabel } from "../lib/labels";
+  import { ui } from "../lib/mode.svelte";
 
   let {
     project,
@@ -249,7 +250,7 @@
       }} />
   {/if}
 
-  {#if lastCommand}
+  {#if lastCommand && ui.pro}
     <footer><CopyCommand command={lastCommand} /></footer>
   {/if}
 </article>

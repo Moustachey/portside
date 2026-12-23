@@ -30,6 +30,9 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Open sites in the browser you choose (or your default, or one per site), and open a site in your code editor
 - [x] "Where's my stuff?" for each site: files, database, snapshots, settings and mail, in plain words
 - [x] Health spots a stopped Docker engine when another one is running, and names other apps' containers holding web ports
+- [x] Simple and Pro modes: Pro shows DDEV commands, full output and a denser layout first (nothing is Pro-only)
+- [x] Resources on the Health page: memory and CPU per site, snapshot sizes, Docker disk use (read only)
+- [x] Report a problem from Settings (opens a GitHub issue with your version filled in)
 - [x] Command palette (Cmd+K on macOS, Ctrl+K elsewhere) and keyboard shortcuts
 - [ ] Signed installers for macOS, Windows and Linux
 

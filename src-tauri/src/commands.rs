@@ -372,6 +372,72 @@ pub fn set_site_browser(
     Ok(next)
 }
 
+/// What Docker, each site and Portside itself are using. Read only.
+#[tauri::command]
+pub async fn resources(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+) -> AppResult<crate::resources::Resources> {
+    use crate::resources as res;
+    let projects = match ddev_binary(&state) {
+        Ok(bin) => ddev::list(&bin).await.unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    let (df, stats) = tokio::join!(
+        res::docker(&["system", "df", "--format", "{{json .}}"]),
+        res::docker(&[
+            "stats",
+            "--no-stream",
+            "--format",
+            "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}"
+        ]),
+    );
+    let mut sites: Vec<res::SiteUse> = projects
+        .iter()
+        .map(|p| res::SiteUse {
+            name: p.name.clone(),
+            running: p.status.to_lowercase().starts_with("running"),
+            ..Default::default()
+        })
+        .collect();
+    res::add_stats(&stats.unwrap_or_default(), &mut sites);
+    let roots: Vec<(String, PathBuf)> = projects
+        .iter()
+        .map(|p| (p.name.clone(), PathBuf::from(&p.approot)))
+        .collect();
+    let dirs: Vec<PathBuf> = [app.path().app_data_dir(), app.path().app_local_data_dir()]
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect();
+    let (snaps, app_bytes) = tauri::async_runtime::spawn_blocking(move || {
+        let snaps: Vec<(String, u64)> = roots
+            .iter()
+            .map(|(n, r)| (n.clone(), crate::details::snapshots(r).1))
+            .collect();
+        let mut seen = Vec::new();
+        let mut total = 0;
+        for d in dirs {
+            if !seen.contains(&d) {
+                total += res::folder_size(&d);
+                seen.push(d);
+            }
+        }
+        (snaps, total)
+    })
+    .await
+    .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))?;
+    for (name, bytes) in snaps {
+        if let Some(s) = sites.iter_mut().find(|s| s.name == name) {
+            s.snapshots_bytes = bytes;
+        }
+    }
+    Ok(res::Resources {
+        docker: res::parse_df(&df.unwrap_or_default()),
+        sites,
+        app_bytes,
+    })
+}
+
 fn packs_dir(app: &AppHandle) -> AppResult<PathBuf> {
     Ok(app.path().app_data_dir()?.join("packs"))
 }

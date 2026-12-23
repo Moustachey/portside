@@ -3,6 +3,7 @@
   import { api, errorMessage, type AppInfo, type Check, type DdevInfo, type EngineStatus, type PackEntry, type Recommendation, type Usage } from "../lib/api";
 
   import { fixer } from "../lib/fixes.svelte";
+  import ResourcesSection from "../components/ResourcesSection.svelte";
 
   // Health: what Portside checked, with a fix button wherever it can help.
   let { checks, onRecheck }: { checks: Check[]; onRecheck: () => void } = $props();
@@ -101,6 +102,8 @@
       {/each}
     </ul>
   </section>
+
+  <ResourcesSection />
 
   <section class="card pad">
     <h2>Container engine</h2>

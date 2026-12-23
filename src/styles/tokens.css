@@ -120,3 +120,11 @@
     --ps-transition: 0ms;
   }
 }
+
+/* Pro mode: a denser layout. Only spacing changes. */
+:root[data-mode="pro"] {
+  --ps-space-3: 10px;
+  --ps-space-4: 12px;
+  --ps-space-5: 18px;
+  --ps-space-6: 24px;
+}

@@ -9,6 +9,16 @@ use crate::error::{AppError, AppResult};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// How much the app shows. No feature is Pro-only: Pro changes what is
+/// shown first (commands, raw output, a denser layout), not what's possible.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Simple,
+    Pro,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
@@ -33,6 +43,7 @@ pub enum CloseBehaviour {
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub theme: Theme,
+    pub mode: Mode,
     /// Show the icon in the macOS menu bar / Windows & Linux system tray.
     pub show_tray_icon: bool,
     /// Show the app in the macOS Dock / Windows & Linux taskbar.
@@ -74,6 +85,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::System,
+            mode: Mode::Simple,
             show_tray_icon: true,
             show_in_taskbar: true,
             close_behaviour: CloseBehaviour::KeepRunning,

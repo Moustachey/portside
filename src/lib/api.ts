@@ -6,6 +6,8 @@ export type CloseBehaviour = "keep-running" | "quit";
 
 export interface Settings {
   theme: Theme;
+  /** Simple or Pro: what is shown first, never what is possible. */
+  mode: "simple" | "pro";
   showTrayIcon: boolean;
   showInTaskbar: boolean;
   closeBehaviour: CloseBehaviour;
@@ -26,6 +28,28 @@ export interface Settings {
   editor: string | null;
   /** Browser per site (site name to browser id). */
   siteBrowsers: Record<string, string>;
+}
+
+export interface DiskUse {
+  kind: string;
+  count: string;
+  active: string;
+  size: string;
+  reclaimable: string;
+}
+
+export interface SiteUse {
+  name: string;
+  running: boolean;
+  memoryBytes: number;
+  cpuPercent: number;
+  snapshotsBytes: number;
+}
+
+export interface Resources {
+  docker: DiskUse[];
+  sites: SiteUse[];
+  appBytes: number;
 }
 
 export interface SiteDetails {
@@ -260,6 +284,7 @@ export const api = {
     invoke<JobStarted & { snapshot: string }>("rename_site", { name, newName, folder, snapshot: snapshot ?? null }),
   installedApps: () => invoke<{ browsers: InstalledApp[]; editors: InstalledApp[] }>("installed_apps"),
   openSiteUrl: (url: string, site?: string) => invoke<void>("open_site_url", { url, site: site ?? null }),
+  resources: () => invoke<Resources>("resources"),
   siteDetails: (name: string) => invoke<SiteDetails>("site_details", { name }),
   setSiteBrowser: (name: string, browser: string | null) => invoke<Settings>("set_site_browser", { name, browser }),
   openInEditor: (name: string) => invoke<void>("open_in_editor", { name }),

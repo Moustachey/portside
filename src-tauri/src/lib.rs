@@ -16,6 +16,7 @@ mod packs;
 mod paths;
 mod process;
 mod recommend;
+mod resources;
 mod settings;
 mod shell;
 mod sites;
@@ -175,6 +176,7 @@ pub fn run() {
             commands::open_site_url,
             commands::open_in_editor,
             commands::site_details,
+            commands::resources,
             commands::set_site_browser,
             commands::rename_site,
             commands::admin_login_types,

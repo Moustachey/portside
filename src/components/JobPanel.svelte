@@ -4,6 +4,7 @@
   import { api } from "../lib/api";
   import type { FixId } from "../lib/api";
   import CopyCommand from "./CopyCommand.svelte";
+  import { ui } from "../lib/mode.svelte";
 
   const fixLabels: Record<FixId, string> = {
     "start-engine": "Start Docker",
@@ -23,7 +24,10 @@
   const starting = (fix: FixId) =>
     (fix === "start-engine" && fixer.engineStarting) || (fix === "install-ddev" && fixer.installing !== null) ||
     (fix === "install-built-in-engine" && fixer.engineInstalling !== null);
-  let expanded = $state<number | null>(null);
+  // Jobs the person opened (Simple) or closed (Pro): Pro shows details first.
+  let toggled = $state<number[]>([]);
+  const isOpen = (id: number) => ui.pro !== toggled.includes(id);
+  const toggle = (id: number) => (toggled = toggled.includes(id) ? toggled.filter((t) => t !== id) : [...toggled, id]);
   const visible = $derived(jobs.jobs.slice(0, 5));
 </script>
 
@@ -33,7 +37,7 @@
     {#each visible as job (job.id)}
       <div class="job card">
         <div class="head">
-        <button class="summary" onclick={() => (expanded = expanded === job.id ? null : job.id)} aria-expanded={expanded === job.id}>
+        <button class="summary" onclick={() => toggle(job.id)} aria-expanded={isOpen(job.id)}>
           <span class="state {job.status}" aria-live="polite">
             {job.status === "running"
               ? "Working…"
@@ -44,7 +48,7 @@
                   : "Failed"}
           </span>
           <span class="name">{job.title}</span>
-          <span class="muted">{expanded === job.id ? "Hide details" : "Show details"}</span>
+          <span class="muted">{isOpen(job.id) ? "Hide details" : "Show details"}</span>
         </button>
         {#if job.status === "running"}
           <button class="btn cancel" onclick={() => api.cancelJob(job.id)}>Cancel</button>
@@ -67,7 +71,7 @@
             {/if}
           </div>
         {/if}
-        {#if expanded === job.id}
+        {#if isOpen(job.id)}
           <div class="detail">
             <CopyCommand command={job.command} />
             <pre class="mono">{job.lines.map((l) => l.line).join("\n") || "No output yet."}</pre>

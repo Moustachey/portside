@@ -293,6 +293,13 @@ pub fn start_keepalive() {
     }
 }
 
+/// Run `docker` inside the distro as Portside's user, with a time limit.
+pub async fn docker(args: &[&str], secs: u64) -> Option<process::Captured> {
+    let mut all = vec!["-d", DISTRO, "-u", USER, "--exec", "docker"];
+    all.extend_from_slice(args);
+    wsl_quick(&all, secs).await
+}
+
 /// Docker inside the distro answers.
 pub async fn docker_ready() -> bool {
     docker_version().await.is_some()

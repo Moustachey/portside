@@ -3,6 +3,7 @@
   import { save, open } from "@tauri-apps/plugin-dialog";
   import { api, errorMessage, type AppInfo, type InstalledApp, type Settings } from "../lib/api";
   import PacksSection from "../components/PacksSection.svelte";
+  import { openUrl } from "@tauri-apps/plugin-opener";
 
   let {
     settings,
@@ -42,6 +43,26 @@
     } finally {
       copying = false;
     }
+  }
+
+  /** A new GitHub issue with the version and system filled in. Nothing is sent by itself. */
+  function reportProblem() {
+    const body = [
+      "**What happened?**",
+      "",
+      "",
+      "**What did you expect?**",
+      "",
+      "",
+      "**Steps to see it again**",
+      "1. ",
+      "",
+      `Portside ${info.version} (${info.build}) on ${info.os} ${info.arch}`,
+      "",
+      "Diagnostics: use Save diagnostics in Settings, then drag the file here. Check it first: it lists site names and folders.",
+    ].join("\n");
+    const url = `https://github.com/Moustachey/portside/issues/new?body=${encodeURIComponent(body)}`;
+    openUrl(url).catch((e) => (message = { kind: "error", text: errorMessage(e) }));
   }
 
   async function update(patch: Partial<Settings>, input?: HTMLInputElement) {
@@ -115,6 +136,18 @@
         </label>
       {/each}
     </fieldset>
+    <fieldset>
+      <legend class="muted">How much to show</legend>
+      <label class="radio">
+        <input type="radio" name="mode" value="simple" checked={settings.mode === "simple"} onchange={() => update({ mode: "simple" })} />
+        Simple: plain labels, details tucked away
+      </label>
+      <label class="radio">
+        <input type="radio" name="mode" value="pro" checked={settings.mode === "pro"} onchange={() => update({ mode: "pro" })} />
+        Pro: DDEV commands, full output and a denser layout
+      </label>
+    </fieldset>
+    <p class="hint muted">Both can do everything. This only changes what you see first.</p>
   </section>
 
   <section class="card pad">
@@ -256,6 +289,7 @@
     <p class="row">
       <button class="btn" onclick={copyDiagnostics} disabled={copying}>{copying ? "Collecting…" : "Save diagnostics"}</button>
       <button class="btn" onclick={() => api.openLogsFolder().catch((e) => (message = { kind: "error", text: errorMessage(e) }))}>Open logs folder</button>
+      <button class="btn" onclick={reportProblem} title="Opens a new report on GitHub in your browser">Report a problem…</button>
     </p>
     {#if diagSaved}<p class="small selectable" role="status">{diagSaved}</p>{/if}
     <label class="check">

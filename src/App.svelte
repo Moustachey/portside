@@ -4,6 +4,7 @@
   import type { Update } from "@tauri-apps/plugin-updater";
   import { api, errorMessage, type Action, type AppInfo, type Check, type EngineStatus, type Project, type Settings } from "./lib/api";
   import { applyTheme } from "./lib/theme";
+  import { applyMode } from "./lib/mode.svelte";
   import { jobs } from "./lib/jobs.svelte";
   import { fixer } from "./lib/fixes.svelte";
   import { checkForUpdate, installUpdate } from "./lib/updater";
@@ -200,6 +201,7 @@
   function onSettingsChange(s: Settings) {
     settings = s;
     applyTheme(s.theme);
+    applyMode(s.mode);
   }
 
   onMount(() => {
