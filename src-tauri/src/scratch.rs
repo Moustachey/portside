@@ -161,13 +161,139 @@ impl Server {
 
     /// The upload command, run in the site's web container (it has rsync
     /// and the SSH keys DDEV was given). Never deletes files on the server.
-    pub fn rsync(&self, dry_run: bool) -> String {
+    pub fn rsync(&self, dry_run: bool, skip: &[String]) -> String {
         let check = if dry_run { " --dry-run" } else { "" };
+        let check = format!("{check}{}", excludes(skip));
         let path = self.path.trim_end_matches('/');
         format!(
             "rsync -rlptz --itemize-changes{check} --exclude=.ddev --exclude=.git --exclude=node_modules --exclude=.portside-library -e 'ssh -p {} -o BatchMode=yes -o StrictHostKeyChecking=accept-new' /var/www/html/ '{}@{}:{path}/'",
             self.port, self.user, self.host
         )
+    }
+}
+
+impl Server {
+    fn ssh_opts(&self) -> String {
+        format!(
+            "ssh -p {} -o BatchMode=yes -o StrictHostKeyChecking=accept-new",
+            self.port
+        )
+    }
+
+    fn target(&self) -> String {
+        format!("{}@{}", self.user, self.host)
+    }
+
+    /// Download the server's files into the site (`dry_run` only lists
+    /// them). Local files with the same names are replaced; nothing local
+    /// is deleted.
+    pub fn rsync_pull(&self, dry_run: bool, skip: &[String]) -> String {
+        let check = if dry_run { " --dry-run" } else { "" };
+        let check = format!("{check}{}", excludes(skip));
+        let path = self.path.trim_end_matches('/');
+        format!(
+            "rsync -rlptz --itemize-changes{check} --exclude=.ddev --exclude=.git --exclude=node_modules -e '{}' '{}:{path}/' /var/www/html/",
+            self.ssh_opts(),
+            self.target()
+        )
+    }
+
+    /// Run `remote` on the server (`remote` must not hold single quotes).
+    pub fn ssh(&self, remote: &str) -> String {
+        format!("{} {} '{remote}'", self.ssh_opts(), self.target())
+    }
+
+    /// Back up the server's folder into ~/portside-backups before an upload.
+    pub fn backup(&self, site: &str, stamp: &str) -> String {
+        let path = self.path.trim_end_matches('/');
+        self.ssh(&format!(
+            "mkdir -p ~/portside-backups && tar czf ~/portside-backups/{site}-{stamp}.tar.gz -C {path} ."
+        ))
+    }
+
+    /// Put a backup's files back (files added since stay).
+    pub fn restore(&self, site: &str, stamp: &str) -> String {
+        let path = self.path.trim_end_matches('/');
+        self.ssh(&format!(
+            "tar xzf ~/portside-backups/{site}-{stamp}.tar.gz -C {path}"
+        ))
+    }
+}
+
+/// `--exclude='/<file>'` for each file a Pack says never to sync (already
+/// checked to be plain relative paths).
+fn excludes(skip: &[String]) -> String {
+    skip.iter().map(|f| format!(" --exclude='/{f}'")).collect()
+}
+
+/// What an upload or download would change, from rsync's itemised list.
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FlightPlan {
+    pub new_files: usize,
+    pub changed_files: usize,
+    pub new_folders: usize,
+    /// Up to 500 entries: ("new" | "changed" | "folder", path).
+    pub items: Vec<(String, String)>,
+}
+
+pub fn parse_itemize(out: &str) -> FlightPlan {
+    let mut plan = FlightPlan::default();
+    for line in out.lines() {
+        let Some((code, path)) = line.split_once(' ') else {
+            continue;
+        };
+        if code.len() != 11 || !matches!(code.as_bytes()[0], b'<' | b'>' | b'c' | b'.') {
+            continue;
+        }
+        let kind = match (code.as_bytes()[1], code.contains("+++")) {
+            (b'd', true) => {
+                plan.new_folders += 1;
+                "folder"
+            }
+            (b'f', true) => {
+                plan.new_files += 1;
+                "new"
+            }
+            (b'f', false) if code.starts_with('<') || code.starts_with('>') => {
+                plan.changed_files += 1;
+                "changed"
+            }
+            _ => continue,
+        };
+        if plan.items.len() < 500 {
+            plan.items.push((kind.to_string(), path.trim().to_string()));
+        }
+    }
+    plan
+}
+
+/// Server backups Portside made: site to server name to stamps.
+pub struct ServerBackups {
+    path: PathBuf,
+}
+
+impl ServerBackups {
+    pub fn new(data: &Path) -> Self {
+        Self {
+            path: data.join("server-backups.json"),
+        }
+    }
+    pub fn list(&self, site: &str, server: &str) -> Vec<String> {
+        let all: BTreeMap<String, BTreeMap<String, Vec<String>>> = read_json(&self.path);
+        all.get(site)
+            .and_then(|s| s.get(server))
+            .cloned()
+            .unwrap_or_default()
+    }
+    pub fn add(&self, site: &str, server: &str, stamp: &str) -> AppResult<()> {
+        let mut all: BTreeMap<String, BTreeMap<String, Vec<String>>> = read_json(&self.path);
+        all.entry(site.to_string())
+            .or_default()
+            .entry(server.to_string())
+            .or_default()
+            .push(stamp.to_string());
+        write_json(&self.path, &all)
     }
 }
 
@@ -251,10 +377,35 @@ mod tests {
         }
         .problem()
         .is_some());
-        let cmd = server().rsync(true);
+        let cmd = server().rsync(true, &[]);
         assert!(cmd.contains("--dry-run"));
         assert!(cmd.ends_with("'me@example.com:/home/me/public_html/'"));
         assert!(!cmd.contains("--delete"));
+    }
+
+    #[test]
+    fn flight_plans_and_commands() {
+        let out = "cd+++++++++ wp-content/uploads/2026/\n>f+++++++++ wp-content/uploads/2026/a.jpg\n<f.st...... index.php\n.d..t...... ./\nsent 1,234 bytes\n";
+        let plan = parse_itemize(out);
+        assert_eq!(
+            (plan.new_files, plan.changed_files, plan.new_folders),
+            (1, 1, 1)
+        );
+        assert_eq!(
+            plan.items[1],
+            ("new".into(), "wp-content/uploads/2026/a.jpg".into())
+        );
+        let s = server();
+        assert!(s
+            .rsync(false, &["wp-config.php".into()])
+            .contains("--exclude='/wp-config.php'"));
+        assert!(s
+            .rsync_pull(true, &[])
+            .contains("'me@example.com:/home/me/public_html/' /var/www/html/"));
+        assert!(s.backup("blog", "20261224-1000").contains(
+            "tar czf ~/portside-backups/blog-20261224-1000.tar.gz -C /home/me/public_html ."
+        ));
+        assert!(!s.restore("blog", "x").contains("--delete"));
     }
 
     #[test]

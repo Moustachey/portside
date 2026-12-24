@@ -85,6 +85,7 @@
         ["tools", "Tools…", "plugins themes users actions library licences"],
         ["git", "Git…", "commit push pull branch"],
         ["environments", "Environments…", "pull push live staging"],
+        ["share", "Open on your phone…", "network lan qr mobile device"],
         ["backup", "Back up to a folder…", "export archive"],
         ["details", "Where's my stuff?", "files database location"],
         ["note", "Add a note", "notes"],

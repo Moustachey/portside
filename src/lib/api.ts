@@ -343,6 +343,13 @@ export interface ImportSource {
   sites: { name: string; folder: string; database: string }[];
 }
 
+export interface FlightPlan {
+  newFiles: number;
+  changedFiles: number;
+  newFolders: number;
+  items: [string, string][];
+}
+
 export interface Server {
   name: string;
   host: string;
@@ -619,6 +626,17 @@ export const api = {
   serverSave: (name: string, server: Server) => invoke<Server[]>("server_save", { name, server }),
   serverRemove: (name: string, server: string) => invoke<Server[]>("server_remove", { name, server }),
   serverUpload: (name: string, server: string, preview: boolean) => invoke<JobStarted>("server_upload", { name, server, preview }),
+  serverPlan: (name: string, server: string, down: boolean) => invoke<FlightPlan>("server_plan", { name, server, down }),
+  serverBackups: (name: string, server: string) => invoke<string[]>("server_backups", { name, server }),
+  serverRollback: (name: string, server: string, stamp: string, confirm: string) =>
+    invoke<JobStarted>("server_rollback", { name, server, stamp, confirm }),
+  serverPull: (name: string, server: string, files: boolean, database: boolean) =>
+    invoke<JobStarted>("server_pull", { name, server, files, database }),
+  gitBranches: (name: string) => invoke<{ current: string; local: string[] }>("git_branches", { name }),
+  gitSwitch: (name: string, branch: string, create: boolean) => invoke<void>("git_switch", { name, branch, create }),
+  gitScan: (name: string, paths: string[]) => invoke<{ path: string; what: string }[]>("git_scan", { name, paths }),
+  networkShare: (name: string) => invoke<{ on: boolean; url: string; qrSvg: string }>("network_share", { name }),
+  setNetworkShare: (name: string, on: boolean) => invoke<JobStarted>("set_network_share", { name, on }),
   sshAuth: () => invoke<JobStarted>("ssh_auth"),
   setTraySites: (sites: { name: string; running: boolean }[]) => invoke<void>("set_tray_sites", { sites }),
   siteActionRun: (name: string, action: string) => invoke<JobStarted>("site_action_run", { name, action }),

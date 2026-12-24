@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorMessage, type Project, type Server } from "../lib/api";
+  import { api, errorMessage, type FlightPlan, type Project, type Server } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
 
   let { project, onClose }: { project: Project; onClose: () => void } = $props();
@@ -13,6 +13,7 @@
   let typed = $state("");
 
   const busy = $derived(jobs.isBusy(project.name));
+  const running = $derived(project.status.toLowerCase().startsWith("running"));
   const has = (e: Env, part: string, verb: string) => e.can.includes(`${part}-${verb}`);
   const whatLabel = { db: "database", files: "files", both: "database and files" };
 
@@ -20,7 +21,6 @@
   let servers = $state<Server[]>([]);
   let adding = $state(false);
   let form = $state<Server>({ name: "live", host: "", user: "", port: 22, path: "" });
-  let uploading = $state<string | null>(null);
 
   async function saveServer(e: SubmitEvent) {
     e.preventDefault();
@@ -38,17 +38,61 @@
     servers = await api.serverRemove(project.name, name).catch(() => servers);
   }
 
-  async function upload(name: string, preview: boolean) {
+  // A server action in progress: checking, then the flight plan.
+  type Flight = { server: string; down: boolean; plan: FlightPlan | null; checking: boolean };
+  let flight = $state<Flight | null>(null);
+  let pullFiles = $state(true);
+  let pullDb = $state(true);
+  let backupsFor = $state<{ server: string; list: string[] } | null>(null);
+  let restoring = $state<string | null>(null);
+  let restoreTyped = $state("");
+
+  async function plan(server: string, down: boolean) {
+    error = null;
+    flight = { server, down, plan: null, checking: true };
+    try {
+      const p = await api.serverPlan(project.name, server, down);
+      if (flight) flight = { ...flight, plan: p, checking: false };
+    } catch (err) {
+      error = errorMessage(err);
+      flight = null;
+    }
+  }
+
+  async function go() {
+    if (!flight) return;
     error = null;
     try {
-      const job = await api.serverUpload(project.name, name, preview);
-      jobs.add(job, preview ? `Checking what would be uploaded to ${name}` : `Uploading ${project.name} to ${name}`, { project: project.name });
-      uploading = null;
-      if (!preview) dialog.close();
+      const job = flight.down
+        ? await api.serverPull(project.name, flight.server, pullFiles, pullDb)
+        : await api.serverUpload(project.name, flight.server, false);
+      jobs.add(job, flight.down ? `Copying from ${flight.server} into ${project.name}` : `Uploading ${project.name} to ${flight.server}`, {
+        project: project.name,
+      });
+      dialog.close();
     } catch (err) {
       error = errorMessage(err);
     }
   }
+
+  async function showBackups(server: string) {
+    backupsFor = { server, list: (await api.serverBackups(project.name, server).catch(() => [])).slice().reverse() };
+  }
+
+  async function rollback() {
+    if (!backupsFor || !restoring) return;
+    error = null;
+    try {
+      jobs.add(await api.serverRollback(project.name, backupsFor.server, restoring, restoreTyped.trim()), `Restoring ${backupsFor.server} from its backup`, {
+        project: project.name,
+      });
+      dialog.close();
+    } catch (err) {
+      error = errorMessage(err);
+    }
+  }
+
+  const stampLabel = (s: string) => `${s.slice(6, 8)}/${s.slice(4, 6)}/${s.slice(0, 4)} ${s.slice(9, 11)}:${s.slice(11, 13)} UTC`;
 
   async function loadKeys() {
     try {
@@ -133,14 +177,64 @@
   {#if !pushing}
     <h3>Servers (SSH)</h3>
     <p class="muted small">
-      Upload this site's files to a server you reach over SSH, for example to launch it on a new host. Preview first to see
-      what would be sent. Nothing on the server is ever deleted. Databases aren't uploaded yet.
+      Upload this site's files to a server you reach over SSH (for example to launch it, or update it), or copy a server's
+      files and database into this site. You always see what would change first. Nothing is ever deleted on either side.
     </p>
-    {#if uploading}
-      <p class="warn">Upload this site's files to <strong>{uploading}</strong>? Files with the same names there are replaced.</p>
-      <div class="row end">
-        <button class="btn" onclick={() => (uploading = null)}>Cancel</button>
-        <button class="btn btn-primary" disabled={busy} onclick={() => uploading && upload(uploading, false)}>Upload</button>
+    {#if flight}
+      <div class="plan">
+        <strong>{flight.down ? `Copy from ${flight.server} into this site` : `Upload this site to ${flight.server}`}</strong>
+        {#if flight.checking}
+          <p class="muted">Checking what would change…</p>
+        {:else if flight.plan}
+          <p>
+            {flight.plan.newFiles} new {flight.plan.newFiles === 1 ? "file" : "files"}, {flight.plan.changedFiles} changed, {flight.plan.newFolders} new
+            {flight.plan.newFolders === 1 ? "folder" : "folders"}{flight.down ? " (files only)" : ""}.
+          </p>
+          {#if flight.plan.items.length}
+            <ul class="items mono">
+              {#each flight.plan.items as [kind, path], i (i)}<li><span class="kind">{kind}</span> {path}</li>{/each}
+            </ul>
+          {/if}
+          {#if flight.down}
+            <label class="check"><input type="checkbox" bind:checked={pullFiles} /> Files</label>
+            <label class="check"><input type="checkbox" bind:checked={pullDb} /> Database (a snapshot of this site's database is taken first)</label>
+            <p class="muted small">Files here with the same names are replaced. Nothing here is deleted.</p>
+          {:else}
+            <p class="muted small">
+              First, the server's folder is backed up on the server (in ~/portside-backups), so you can put it back from Backups. Nothing on the
+              server is deleted. Databases aren't uploaded.
+            </p>
+          {/if}
+          <div class="row end">
+            <button class="btn" onclick={() => (flight = null)}>Cancel</button>
+            <button class="btn btn-primary" disabled={busy || (flight.down && !pullFiles && !pullDb)} onclick={go}>
+              {flight.down ? "Copy into this site" : "Back up the server, then upload"}
+            </button>
+          </div>
+        {/if}
+      </div>
+    {:else if backupsFor}
+      <div class="plan">
+        <strong>Backups on {backupsFor.server}</strong>
+        {#if !backupsFor.list.length}
+          <p class="muted">No backups yet. One is made before each upload.</p>
+        {:else if restoring}
+          <p class="warn">Put the files on {backupsFor.server} back as they were on {stampLabel(restoring)}? Files added since stay.</p>
+          <label class="field"
+            ><span>Type <strong class="mono">{project.name}</strong> to confirm</span><input class="mono" type="text" bind:value={restoreTyped} autocomplete="off" /></label
+          >
+          <div class="row end">
+            <button class="btn" onclick={() => ((restoring = null), (restoreTyped = ""))}>Cancel</button>
+            <button class="btn btn-danger" disabled={restoreTyped.trim() !== project.name || busy} onclick={rollback}>Restore</button>
+          </div>
+        {:else}
+          <ul class="list">
+            {#each backupsFor.list as b (b)}
+              <li class="rowline"><span>{stampLabel(b)}</span><button class="btn" onclick={() => (restoring = b)}>Restore…</button></li>
+            {/each}
+          </ul>
+        {/if}
+        <div class="row end"><button class="btn" onclick={() => ((backupsFor = null), (restoring = null))}>Back</button></div>
       </div>
     {:else}
       <ul class="list">
@@ -149,13 +243,15 @@
             <strong class="mono">{srv.name}</strong>
             <span class="muted small mono">{srv.user}@{srv.host}:{srv.path}{srv.port !== 22 ? ` (port ${srv.port})` : ""}</span>
             <div class="row">
-              <button class="btn" disabled={busy} onclick={() => upload(srv.name, true)}>Preview upload</button>
-              <button class="btn" disabled={busy} onclick={() => (uploading = srv.name)}>Upload files</button>
+              <button class="btn" disabled={busy || !running} onclick={() => plan(srv.name, false)}>Upload…</button>
+              <button class="btn" disabled={busy || !running} onclick={() => plan(srv.name, true)}>Copy from server…</button>
+              <button class="btn btn-ghost" onclick={() => showBackups(srv.name)}>Backups</button>
               <button class="btn btn-ghost" onclick={() => removeServer(srv.name)}>Forget</button>
             </div>
           </li>
         {/each}
       </ul>
+      {#if !running && servers.length}<p class="muted small">Start the site to upload or copy.</p>{/if}
       {#if adding}
         <form onsubmit={saveServer} class="server-form">
           <label class="field"><span>Name</span><input type="text" bind:value={form.name} placeholder="live" autocomplete="off" /></label>
@@ -232,6 +328,39 @@
   h3 {
     font-size: var(--ps-font-size-md, 1rem);
     margin: var(--ps-space-4) 0 var(--ps-space-2);
+  }
+  .plan {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ps-space-2);
+    padding: var(--ps-space-3);
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+  }
+  .items {
+    list-style: none;
+    margin: 0;
+    padding: var(--ps-space-2);
+    max-height: 180px;
+    overflow: auto;
+    background: var(--ps-surface-2);
+    border-radius: var(--ps-radius-sm);
+    font-size: var(--ps-font-size-sm);
+  }
+  .kind {
+    display: inline-block;
+    width: 5em;
+    color: var(--ps-text-muted);
+  }
+  .check {
+    display: flex;
+    gap: var(--ps-space-2);
+    align-items: center;
+  }
+  .rowline {
+    flex-direction: row !important;
+    justify-content: space-between;
+    align-items: center;
   }
   .server-form {
     display: grid;

@@ -208,6 +208,107 @@ pub fn safe_identity(v: &str) -> bool {
     (1..=200).contains(&v.len()) && !v.chars().any(|c| c.is_control() || c == '<' || c == '>')
 }
 
+/// A branch name Git accepts (a safe subset: no spaces, no "..", not
+/// starting with "-").
+pub fn valid_branch(name: &str) -> bool {
+    (1..=100).contains(&name.len())
+        && !name.starts_with(['-', '/', '.'])
+        && !name.ends_with(['/', '.'])
+        && !name.ends_with(".lock")
+        && !name.contains("..")
+        && !name.contains("//")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+}
+
+/// Something that looks like a secret about to be committed.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretHint {
+    pub path: String,
+    pub what: String,
+}
+
+/// File names that usually hold secrets.
+fn secret_file(path: &str) -> Option<&'static str> {
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    if name == ".env"
+        || (name.starts_with(".env.") && !name.ends_with(".example") && !name.ends_with(".sample"))
+    {
+        return Some("an environment file (often holds passwords and keys)");
+    }
+    if name.ends_with(".pem")
+        || name.ends_with(".key")
+        || name == "id_rsa"
+        || name == "id_ed25519"
+        || name.ends_with(".p12")
+    {
+        return Some("a private key or certificate file");
+    }
+    if name == "auth.json" {
+        return Some("a Composer auth file (holds tokens)");
+    }
+    None
+}
+
+/// Look for secrets in added lines of a diff and in new files' names.
+/// Simple patterns: it warns, the person decides.
+pub fn scan_secrets(diff: &str, paths: &[String]) -> Vec<SecretHint> {
+    let mut out: Vec<SecretHint> = paths
+        .iter()
+        .filter_map(|p| {
+            secret_file(p).map(|what| SecretHint {
+                path: p.clone(),
+                what: what.into(),
+            })
+        })
+        .collect();
+    let mut file = String::new();
+    for line in diff.lines() {
+        if let Some(f) = line.strip_prefix("+++ b/") {
+            file = f.to_string();
+            continue;
+        }
+        let Some(added) = line.strip_prefix('+') else {
+            continue;
+        };
+        let what = if added.contains("-----BEGIN") && added.contains("PRIVATE KEY") {
+            Some("a private key")
+        } else if has_token(added, "AKIA", 16) {
+            Some("an AWS access key")
+        } else if has_token(added, "ghp_", 36) || has_token(added, "github_pat_", 30) {
+            Some("a GitHub token")
+        } else if has_token(added, "sk_live_", 20) || has_token(added, "rk_live_", 20) {
+            Some("a live Stripe key")
+        } else if has_token(added, "xoxb-", 20) || has_token(added, "xoxp-", 20) {
+            Some("a Slack token")
+        } else {
+            None
+        };
+        if let Some(what) = what {
+            if !out.iter().any(|h| h.path == file && h.what == what) {
+                out.push(SecretHint {
+                    path: file.clone(),
+                    what: what.into(),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// `prefix` followed by at least `len` letters or digits.
+fn has_token(text: &str, prefix: &str, len: usize) -> bool {
+    text.match_indices(prefix).any(|(i, _)| {
+        text[i + prefix.len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .count()
+            >= len
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +324,19 @@ mod tests {
         assert_eq!(kinds, ["changed", "new", "renamed", "conflict"]);
         assert_eq!(s.changes[2].path, "b.php");
         assert_eq!(parse_status("## No commits yet on main\0").branch, "main");
+    }
+
+    #[test]
+    fn branches_and_secrets() {
+        assert!(valid_branch("feature/new-header"));
+        assert!(!valid_branch("-x"));
+        assert!(!valid_branch("a..b"));
+        assert!(!valid_branch("has space"));
+        let diff = "+++ b/config.php\n+$key = 'AKIAABCDEFGHIJKLMNOP';\n+++ b/readme.md\n+hello\n";
+        let hints = scan_secrets(diff, &[".env".into(), ".env.example".into()]);
+        assert_eq!(hints.len(), 2);
+        assert_eq!(hints[1].path, "config.php");
+        assert!(scan_secrets("+++ b/a\n+AKIA short\n", &[]).is_empty());
     }
 
     #[test]

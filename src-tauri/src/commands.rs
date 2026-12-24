@@ -3783,18 +3783,9 @@ pub fn server_remove(
     Ok(store.for_site(&name))
 }
 
-/// Upload the site's files to a server over SSH (`preview` lists what
-/// would be sent without sending). Nothing on the server is deleted.
-#[tauri::command]
-pub async fn server_upload(
-    app: AppHandle,
-    state: State<'_, SettingsState>,
-    name: String,
-    server: String,
-    preview: bool,
-) -> AppResult<JobStarted> {
+fn find_server(app: &AppHandle, name: &str, server: &str) -> AppResult<crate::scratch::Server> {
     let srv = crate::scratch::Servers::new(&app.path().app_data_dir()?)
-        .for_site(&name)
+        .for_site(name)
         .into_iter()
         .find(|s| s.name == server)
         .ok_or_else(|| {
@@ -3803,16 +3794,179 @@ pub async fn server_upload(
     if let Some(p) = srv.problem() {
         return Err(AppError::InvalidSettings(p.into()));
     }
+    Ok(srv)
+}
+
+fn server_pull_def(
+    app: &AppHandle,
+    state: &State<'_, SettingsState>,
+    kind: &str,
+) -> AppResult<Option<packs::ServerPullDef>> {
+    Ok(packs::server_pull(
+        Some(&packs_dir(app)?),
+        &current_settings(state).enabled_packs,
+        &kind.to_lowercase(),
+    ))
+}
+
+/// What an upload (`down` false) or download would change: a dry run,
+/// listed file by file. Nothing is changed.
+#[tauri::command]
+pub async fn server_plan(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    server: String,
+    down: bool,
+) -> AppResult<crate::scratch::FlightPlan> {
+    let srv = find_server(&app, &name, &server)?;
     let bin = ddev_binary(&state)?;
-    let (_, dir) = site_folder(&bin, &name).await?;
-    let cmd = srv.rsync(preview);
-    let steps = vec![
-        ddev::Step::new(&["start", "-y"]).in_dir(&dir),
-        ddev::Step::new(&["exec", &cmd]).in_dir(&dir),
-    ];
+    let (project, dir) = site_folder(&bin, &name).await?;
+    if !project.status.to_lowercase().starts_with("running") {
+        return Err(AppError::Fix("Start the site first.".into()));
+    }
+    let skip = server_pull_def(&app, &state, &project.project_type)?
+        .map(|d| d.never_sync)
+        .unwrap_or_default();
+    let cmd = if down {
+        srv.rsync_pull(true, &skip)
+    } else {
+        srv.rsync(true, &skip)
+    };
+    let out = run_in_site(&bin, &dir, &["exec".to_string(), cmd], 300).await?;
+    Ok(crate::scratch::parse_itemize(&out))
+}
+
+/// Upload the site's files to a server over SSH, after backing up the
+/// server's folder there (`preview` only lists what would be sent).
+/// Nothing on the server is deleted.
+#[tauri::command]
+pub async fn server_upload(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    server: String,
+    preview: bool,
+) -> AppResult<JobStarted> {
+    let srv = find_server(&app, &name, &server)?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let skip = server_pull_def(&app, &state, &project.project_type)?
+        .map(|d| d.never_sync)
+        .unwrap_or_default();
+    let mut steps = vec![ddev::Step::new(&["start", "-y"]).in_dir(&dir)];
+    if !preview {
+        let stamp = crate::dbtools::date_stamp(crate::dbtools::now_secs());
+        steps.push(ddev::Step::new(&["exec", &srv.backup(&name, &stamp)]).in_dir(&dir));
+        crate::scratch::ServerBackups::new(&app.path().app_data_dir()?)
+            .add(&name, &srv.name, &stamp)?;
+    }
+    steps.push(ddev::Step::new(&["exec", &srv.rsync(preview, &skip)]).in_dir(&dir));
     log::info!(
         "{name}: {} files to {}",
         if preview { "previewing" } else { "uploading" },
+        srv.name
+    );
+    start_job(&app, bin, steps)
+}
+
+/// Backups Portside made on a server before uploads (newest last).
+#[tauri::command]
+pub fn server_backups(app: AppHandle, name: String, server: String) -> AppResult<Vec<String>> {
+    Ok(crate::scratch::ServerBackups::new(&app.path().app_data_dir()?).list(&name, &server))
+}
+
+/// Put the server's files back from a backup (the UI asks for the site
+/// name first; it's checked here too).
+#[tauri::command]
+pub async fn server_rollback(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    server: String,
+    stamp: String,
+    confirm: String,
+) -> AppResult<JobStarted> {
+    if confirm != name {
+        return Err(AppError::InvalidSettings(
+            "Type the site name to confirm.".into(),
+        ));
+    }
+    let srv = find_server(&app, &name, &server)?;
+    if !crate::scratch::ServerBackups::new(&app.path().app_data_dir()?)
+        .list(&name, &server)
+        .contains(&stamp)
+    {
+        return Err(AppError::InvalidSettings("That backup isn't known.".into()));
+    }
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let steps = vec![
+        ddev::Step::new(&["start", "-y"]).in_dir(&dir),
+        ddev::Step::new(&["exec", &srv.restore(&name, &stamp)]).in_dir(&dir),
+    ];
+    log::info!("{name}: restoring {} from backup {stamp}", srv.name);
+    start_job(&app, bin, steps)
+}
+
+/// Copy the server's files and/or database into this site. A database
+/// snapshot is taken first. Database copies need a Pack that knows how
+/// to export this kind of site on a server.
+#[tauri::command]
+pub async fn server_pull(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    server: String,
+    files: bool,
+    database: bool,
+) -> AppResult<JobStarted> {
+    if !files && !database {
+        return Err(AppError::InvalidSettings(
+            "Choose files, the database or both.".into(),
+        ));
+    }
+    sandbox_allows(&app, &name, "changed")?;
+    let srv = find_server(&app, &name, &server)?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let def = server_pull_def(&app, &state, &project.project_type)?;
+    if database && def.is_none() {
+        return Err(AppError::Fix(
+            "Portside doesn't know how to copy this kind of site's database yet. Switch on its Pack, or copy files only.".into(),
+        ));
+    }
+    let mut steps = vec![ddev::Step::new(&["start", "-y"]).in_dir(&dir)];
+    prune_auto_snapshots(&app, &state, &name, &dir);
+    let snap = format!("{name}_before-pull_{}", crate::dbtools::now_secs());
+    steps.push(ddev::Step::new(&["snapshot", &format!("--name={snap}")]).in_dir(&dir));
+    let skip = def
+        .as_ref()
+        .map(|d| d.never_sync.clone())
+        .unwrap_or_default();
+    if files {
+        steps.push(ddev::Step::new(&["exec", &srv.rsync_pull(false, &skip)]).in_dir(&dir));
+    }
+    if let (true, Some(def)) = (database, &def) {
+        let export = def
+            .db_export
+            .replace("{path}", srv.path.trim_end_matches('/'));
+        let dump = "/var/www/html/.ddev/.portside-pull.sql.gz";
+        let fetch = format!("set -o pipefail; {} | gzip > {dump}", srv.ssh(&export));
+        steps.push(ddev::Step::new(&["exec", &fetch]).in_dir(&dir));
+        // Imported inside the web container (its mysql client already has
+        // the site's database details), so no file sync is needed.
+        steps.push(ddev::Step::new(&["exec", &format!("gunzip -c {dump} | mysql")]).in_dir(&dir));
+        steps.push(ddev::Step::new(&["exec", &format!("rm -f {dump}")]).in_dir(&dir));
+        let url = project.primary_url.clone();
+        for cmd in &def.after {
+            let args: Vec<String> = cmd.iter().map(|a| a.replace("{siteUrl}", &url)).collect();
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            steps.push(ddev::Step::new(&refs).in_dir(&dir));
+        }
+    }
+    log::info!(
+        "{name}: pulling from {} (files {files}, database {database})",
         srv.name
     );
     start_job(&app, bin, steps)
@@ -3823,4 +3977,193 @@ pub async fn server_upload(
 pub async fn ssh_auth(app: AppHandle, state: State<'_, SettingsState>) -> AppResult<JobStarted> {
     let bin = ddev_binary(&state)?;
     start_job(&app, bin, vec![ddev::Step::new(&["auth", "ssh"])])
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranches {
+    current: String,
+    local: Vec<String>,
+}
+
+#[tauri::command]
+pub async fn git_branches(state: State<'_, SettingsState>, name: String) -> AppResult<GitBranches> {
+    let git = git_bin()?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let out = crate::git::run(&git, &dir, &["branch", "--format=%(refname:short)"], 15).await?;
+    let current = crate::git::run(&git, &dir, &["branch", "--show-current"], 10)
+        .await
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    Ok(GitBranches {
+        current,
+        local: out
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect(),
+    })
+}
+
+/// Switch to a branch (with `create`, make it from the current one first).
+/// Git refuses when uncommitted changes would be lost; that's explained.
+#[tauri::command]
+pub async fn git_switch(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    branch: String,
+    create: bool,
+) -> AppResult<()> {
+    if !crate::git::valid_branch(&branch) {
+        return Err(AppError::InvalidSettings(
+            "Use a branch name with letters, numbers, dashes, dots or slashes.".into(),
+        ));
+    }
+    sandbox_allows(&app, &name, "changed")?;
+    let git = git_bin()?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let args: &[&str] = if create {
+        &["switch", "-c", &branch]
+    } else {
+        &["switch", &branch]
+    };
+    crate::git::run(&git, &dir, args, 60).await?;
+    log::info!("{name}: switched to branch {branch}");
+    Ok(())
+}
+
+/// Look for secrets in what would be committed (all changes, or `paths`).
+#[tauri::command]
+pub async fn git_scan(
+    state: State<'_, SettingsState>,
+    name: String,
+    paths: Vec<String>,
+) -> AppResult<Vec<crate::git::SecretHint>> {
+    if paths.iter().any(|p| !crate::git::safe_path(p)) {
+        return Err(AppError::InvalidSettings(
+            "Some of those files can't be checked.".into(),
+        ));
+    }
+    let git = git_bin()?;
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let mut args = vec!["diff", "HEAD", "--no-ext-diff", "--unified=0", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    let mut diff = crate::git::run(&git, &dir, &args, 60)
+        .await
+        .unwrap_or_default();
+    // New files aren't in the diff: read their first lines.
+    let status = crate::git::run(
+        &git,
+        &dir,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        30,
+    )
+    .await?;
+    let changed: Vec<String> = crate::git::parse_status(&status)
+        .changes
+        .into_iter()
+        .filter(|c| paths.is_empty() || paths.contains(&c.path))
+        .map(|c| {
+            if c.kind == "new" {
+                if let Ok(text) = std::fs::read(dir.join(&c.path)) {
+                    if text.len() < 1_000_000 {
+                        diff.push_str(&format!("\n+++ b/{}\n", c.path));
+                        for l in crate::process::decode(&text).lines().take(5000) {
+                            diff.push('+');
+                            diff.push_str(l);
+                            diff.push('\n');
+                        }
+                    }
+                }
+            }
+            c.path
+        })
+        .collect();
+    Ok(crate::git::scan_secrets(&diff, &changed))
+}
+
+/// This computer's address on the local network (no traffic is sent:
+/// connecting a UDP socket only picks the outgoing interface).
+fn lan_address() -> Option<std::net::IpAddr> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("192.0.2.1:9").ok()?;
+    let ip = sock.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkShare {
+    /// The site answers other devices on the network.
+    on: bool,
+    /// Address for phones and other computers ("" when off or unknown).
+    url: String,
+    /// QR code of `url`, as SVG.
+    qr_svg: String,
+}
+
+/// Whether the site is open to other devices on this network, and its
+/// address and QR code for them.
+#[tauri::command]
+pub async fn network_share(
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<NetworkShare> {
+    let bin = ddev_binary(&state)?;
+    let (_, dir) = site_folder(&bin, &name).await?;
+    let yaml = std::fs::read_to_string(dir.join(".ddev").join("config.yaml")).unwrap_or_default();
+    let on = crate::dbtools::yaml_scalar(&yaml, "bind_all_interfaces") == "true";
+    let mut url = String::new();
+    if on {
+        let out = crate::process::capture_ddev(&bin, &["describe", "-j", &name]).await?;
+        let port = out
+            .stdout
+            .split("\"host_http_url\":\"")
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .and_then(|u| u.rsplit(':').next())
+            .and_then(|p| p.parse::<u16>().ok());
+        if let (Some(ip), Some(port)) = (lan_address(), port) {
+            url = format!("http://{ip}:{port}");
+        }
+    }
+    let qr_svg = if url.is_empty() {
+        String::new()
+    } else {
+        qrcode::QrCode::new(url.as_bytes())
+            .map(|c| {
+                c.render::<qrcode::render::svg::Color>()
+                    .min_dimensions(200, 200)
+                    .quiet_zone(true)
+                    .build()
+            })
+            .unwrap_or_default()
+    };
+    Ok(NetworkShare { on, url, qr_svg })
+}
+
+/// Open the site to other devices on this network, or close it again
+/// (DDEV's bind_all_interfaces setting, then a restart if running).
+#[tauri::command]
+pub async fn set_network_share(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    on: bool,
+) -> AppResult<JobStarted> {
+    sandbox_allows(&app, &name, "reconfigured")?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let flag = format!("--bind-all-interfaces={on}");
+    let mut steps = vec![ddev::Step::new(&["config", &flag]).in_dir(&dir)];
+    if project.status.to_lowercase().starts_with("running") || on {
+        steps.push(ddev::Step::new(&["restart"]).in_dir(&dir));
+    }
+    log::info!("{name}: network sharing {}", if on { "on" } else { "off" });
+    start_job(&app, bin, steps)
 }

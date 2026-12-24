@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "wordpress",
   "name": "WordPress Pack",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Adds a one-click WordPress starter (downloaded and installed, with an admin login Portside remembers) and an Admin button that logs you in with one click.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/wordpress",
@@ -662,5 +662,25 @@
         ]
       }
     ]
+  },
+  "serverPull": {
+    "wordpress": {
+      "dbExport": "wp db export - --path={path} --quiet",
+      "after": [
+        [
+          "exec",
+          "wp search-replace \"$(wp option get home)\" '{siteUrl}' --all-tables-with-prefix --precise --skip-columns=guid || true"
+        ],
+        [
+          "wp",
+          "cache",
+          "flush"
+        ]
+      ],
+      "neverSync": [
+        "wp-config.php",
+        "wp-config-ddev.php"
+      ]
+    }
   }
 }

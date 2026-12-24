@@ -19,6 +19,7 @@
   import SiteToolsDialog from "./SiteToolsDialog.svelte";
   import GitDialog from "./GitDialog.svelte";
   import EnvironmentsDialog from "./EnvironmentsDialog.svelte";
+  import ShareDialog from "./ShareDialog.svelte";
   import { siteRequests } from "../lib/requests.svelte";
   import { tick } from "svelte";
   import { projectTypeLabel } from "../lib/labels";
@@ -155,6 +156,7 @@
   let showKit = $state(false);
   let showGit = $state(false);
   let showEnvironments = $state(false);
+  let showShare = $state(false);
   // Windows asked for from the command palette.
   $effect(() => {
     if (siteRequests.current?.site !== project.name) return;
@@ -168,6 +170,7 @@
       tools: () => packTools && (showTools = true),
       git: () => (showGit = true),
       environments: () => (showEnvironments = true),
+      share: () => (showShare = true),
       terminal: () => running && (showTerminal = true),
       backup: () => backup(),
       details: () => (showDetails = true),
@@ -361,6 +364,7 @@
           {/if}
           <button role="menuitem" onclick={() => choose(() => (showGit = true))}>Git…</button>
           <button role="menuitem" onclick={() => choose(() => (showEnvironments = true))}>Environments…</button>
+          <button role="menuitem" onclick={() => choose(() => (showShare = true))}>Open on your phone…</button>
           <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
           <button role="menuitem" onclick={() => choose(() => (showTerminal = true))} disabled={!running}>Terminal…</button>
           <button role="menuitem" onclick={() => choose(() => ((noteText = note), (editingNote = true)))}>{note ? "Edit note" : "Add a note"}</button>
@@ -400,6 +404,9 @@
       canLogin={loginTypes.includes((project.type ?? "").toLowerCase())}
       onClose={() => (showTools = false)}
     />
+  {/if}
+  {#if showShare}
+    <ShareDialog {project} onClose={() => (showShare = false)} />
   {/if}
   {#if showEnvironments}
     <EnvironmentsDialog {project} onClose={() => (showEnvironments = false)} />

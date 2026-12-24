@@ -41,6 +41,7 @@ Each Pack is a folder with a `pack.json` at its root:
 | `siteActions` | Optional. One-click actions for existing sites per DDEV project type, shown under Tools (see below). |
 | `licenceKeys` | Optional. Licence keys people save once and add to sites, per DDEV project type (see below). |
 | `libraryInstall` | Optional. Ways to install a file from the Library into a site per DDEV project type (see below). |
+| `serverPull` | Optional. How to copy a site's database from an SSH server, per DDEV project type (see below). |
 | `importSources` | Optional. Other local development apps whose sites can be copied into new DDEV sites (see below). |
 | `siteForms` | Optional. Small forms with a preview for existing sites per DDEV project type, shown under Tools (see below). |
 
@@ -162,6 +163,18 @@ site under Tools > Licences. `apply` uses `{key}` exactly once and can't be `exe
 ```json
 "licenceKeys": { "example": [{ "id": "pro-extension", "label": "Pro Extension",
                                "apply": ["console", "config:set", "PRO_LICENCE", "{key}", "--quiet"] }] }
+```
+
+### Copying from servers
+
+`serverPull` lets Portside copy a site's database from an SSH server the person added. `dbExport` runs on the server
+in the site's folder (`{path}`) and must print a SQL dump; it can't contain quotes, `;`, `|`, `&`, `$` or backticks.
+`after` runs locally once the dump is imported (`{siteUrl}` is the local address). `neverSync` lists files that are
+never uploaded or downloaded, such as a config file with each place's own database details.
+
+```json
+"serverPull": { "example": { "dbExport": "php export-db.php --path={path}", "after": [["console", "cache:clear"]],
+                             "neverSync": ["config/local.php"] } }
 ```
 
 ### Copy sites from other apps

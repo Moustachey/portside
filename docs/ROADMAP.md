@@ -76,6 +76,10 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Every site window (snapshots, database, Git, tools and more) from the command palette
 - [x] Scratch sites: for trying something out, deleted with their files after 7 days unless you keep them
 - [x] Upload a site's files to a server over SSH (preview first, never deletes on the server)
+- [x] Update a site on a server with a clear list of what changes first, a backup on the server and one-click restore
+- [x] Copy a site's files and database from a server into the local site (a snapshot first; Packs say how to export the database)
+- [x] Git branches: switch and create, plus a check for secrets (keys, tokens, .env files) before each commit
+- [x] Open a site on your phone or another computer on your network, with a QR code
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next

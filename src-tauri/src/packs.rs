@@ -152,6 +152,10 @@ pub struct Manifest {
     /// project type.
     #[serde(default)]
     pub licence_keys: BTreeMap<String, Vec<LicenceKeyDef>>,
+    /// How to copy a site's database from an SSH server, per DDEV project
+    /// type.
+    #[serde(default)]
+    pub server_pull: BTreeMap<String, ServerPullDef>,
     /// Other local development apps to copy sites from.
     #[serde(default)]
     pub import_sources: Vec<ImportSourceDef>,
@@ -207,6 +211,33 @@ pub struct LibraryInstallDef {
     pub args: Vec<String>,
     /// File endings this works for, e.g. [".zip"].
     pub extensions: Vec<String>,
+}
+
+/// Copy a database from a server: `db_export` runs on the server in the
+/// site's folder (`{path}`) and prints a SQL dump; `after` runs locally
+/// once it's imported (`{siteUrl}` is the local address).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServerPullDef {
+    pub db_export: String,
+    #[serde(default)]
+    pub after: Vec<Vec<String>>,
+    /// Files never uploaded or downloaded (each place keeps its own, such
+    /// as a config file with database details).
+    #[serde(default)]
+    pub never_sync: Vec<String>,
+}
+
+pub fn server_pull(
+    user_dir: Option<&Path>,
+    enabled: &[String],
+    kind: &str,
+) -> Option<ServerPullDef> {
+    list(user_dir, enabled)
+        .into_iter()
+        .filter(|p| p.enabled && p.problems.is_empty())
+        .filter_map(|p| p.manifest)
+        .find_map(|mut m| m.server_pull.remove(kind))
 }
 
 /// A licence key for an extension: saved once (in the system keychain
@@ -998,6 +1029,19 @@ pub fn check(text: &str, folder: &str) -> (Option<Manifest>, Vec<String>) {
             }
         }
     }
+    for (kind, d) in &manifest.server_pull {
+        let export_ok = !d.db_export.is_empty()
+            && d.db_export.len() <= 300
+            && !d.db_export.contains(['\'', '\n', '`', ';', '|', '&', '$'])
+            && d.db_export.contains("{path}");
+        let never_ok = d
+            .never_sync
+            .iter()
+            .all(|f| safe_relative(f) && !f.contains(['\'', ' ', '*']));
+        if !export_ok || !never_ok || !d.after.iter().all(|a| cmd_ok(a)) || !run_ddev {
+            problems.push(format!("serverPull \"{kind}\": dbExport must use {{path}} with no quotes, ; | & $ or backticks, after commands must be allowed, and it needs \"run-ddev\"."));
+        }
+    }
     for (kind, defs) in &manifest.licence_keys {
         for d in defs {
             let uses_key = d.apply.iter().filter(|a| a.contains("{key}")).count() == 1;
@@ -1231,6 +1275,14 @@ mod tests {
         assert_eq!(debug.current("1\n"), "on");
         assert_eq!(debug.current(""), "off");
         assert!(debug.apply_for("on").contains(&"true".to_string()));
+    }
+
+    #[test]
+    fn server_pull_comes_from_the_pack() {
+        let on = vec!["wordpress".to_string()];
+        let d = server_pull(None, &on, "wordpress").unwrap();
+        assert!(d.db_export.contains("{path}"));
+        assert!(server_pull(None, &on, "laravel").is_none());
     }
 
     #[test]

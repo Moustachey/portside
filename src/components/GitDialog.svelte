@@ -18,6 +18,28 @@
   let diffFor = $state<string | null>(null);
   let diff = $state("");
   let remote = $state("");
+  let branches = $state<{ current: string; local: string[] }>({ current: "", local: [] });
+  let newBranch = $state("");
+  let secrets = $state<{ path: string; what: string }[] | null>(null);
+
+  // A new selection needs a new check.
+  $effect(() => {
+    void chosen.join("\n");
+    secrets = null;
+  });
+
+  async function loadBranches() {
+    branches = await api.gitBranches(project.name).catch(() => ({ current: "", local: [] }));
+  }
+
+  function switchTo(branch: string, create: boolean) {
+    step(async () => {
+      await api.gitSwitch(project.name, branch, create);
+      newBranch = "";
+      await loadBranches();
+      return create ? `Made and switched to ${branch}.` : `Switched to ${branch}.`;
+    });
+  }
 
   const busy = $derived(jobs.isBusy(project.name) || working);
   const chosen = $derived((status?.changes ?? []).filter((c) => picked[c.path]).map((c) => c.path));
@@ -35,6 +57,7 @@
     error = null;
     try {
       status = await api.gitStatus(project.name);
+      if (status.repo) loadBranches();
       picked = Object.fromEntries(status.changes.map((c) => [c.path, true]));
       if (diffFor && !status.changes.some((c) => c.path === diffFor)) diffFor = null;
     } catch (e) {
@@ -71,8 +94,17 @@
     }
   }
 
-  function commit(e: SubmitEvent) {
+  async function commit(e: SubmitEvent) {
     e.preventDefault();
+    // Look for secrets first; if any, ask before committing.
+    if (secrets === null) {
+      const found = await api.gitScan(project.name, all ? [] : chosen).catch(() => []);
+      if (found.length) {
+        secrets = found;
+        return;
+      }
+    }
+    secrets = null;
     step(async () => {
       // All files: let Git pick them up (also removals); otherwise only the ticked ones.
       await api.gitCommit(project.name, message, all ? [] : chosen, authorName, authorEmail);
@@ -105,7 +137,23 @@
     <p><button class="btn btn-primary" disabled={busy} onclick={() => step(async () => api.gitInit(project.name))}>Start a repository</button></p>
   {:else}
     <div class="bar">
-      <span class="branch mono">{status.branch || "(no branch)"}</span>
+      {#if branches.local.length > 1}
+        <select
+          class="mono"
+          aria-label="Branch"
+          value={branches.current}
+          disabled={busy}
+          onchange={(e) => e.currentTarget.value !== branches.current && switchTo(e.currentTarget.value, false)}
+        >
+          {#each branches.local as b (b)}<option value={b}>{b}</option>{/each}
+        </select>
+      {:else}
+        <span class="branch mono">{status.branch || "(no branch)"}</span>
+      {/if}
+      <form class="newbranch" onsubmit={(e) => (e.preventDefault(), newBranch.trim() && switchTo(newBranch.trim(), true))}>
+        <input class="mono" type="text" bind:value={newBranch} placeholder="new-branch" aria-label="New branch name" autocomplete="off" spellcheck="false" />
+        <button class="btn" type="submit" disabled={busy || !newBranch.trim()}>New branch</button>
+      </form>
       {#if status.upstream}
         <span class="muted small">
           {status.upstream}{status.ahead ? ` · ${status.ahead} to push` : ""}{status.behind ? ` · ${status.behind} to pull` : ""}
@@ -179,6 +227,15 @@
             <input type="email" bind:value={authorEmail} placeholder="you@example.com" aria-label="Your email" autocomplete="email" />
           </div>
         {/if}
+        {#if secrets}
+          <div class="warn" role="alert">
+            <p>These changes may include secrets. Anyone who can see this repository could read them:</p>
+            <ul>
+              {#each secrets as h (h.path + h.what)}<li><span class="mono">{h.path}</span>: {h.what}</li>{/each}
+            </ul>
+            <p>Untick those files, or commit anyway if you're sure.</p>
+          </div>
+        {/if}
         <textarea bind:value={message} rows="2" placeholder="What changed?" aria-label="Commit message"></textarea>
         <div class="bar end">
           <button
@@ -186,7 +243,7 @@
             type="submit"
             disabled={busy || !message.trim() || chosen.length === 0 || (!status.identity && (!authorName.trim() || !authorEmail.trim()))}
           >
-            Commit {all ? "all" : chosen.length}
+            {secrets ? "Commit anyway" : `Commit ${all ? "all" : chosen.length}`}
           </button>
         </div>
       </form>
@@ -234,6 +291,24 @@
   }
   .grow {
     flex: 1;
+  }
+  .newbranch {
+    display: flex;
+    gap: var(--ps-space-1);
+  }
+  .newbranch input,
+  select {
+    font: inherit;
+    padding: 4px 8px;
+    width: 9em;
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-surface);
+    color: var(--ps-text);
+  }
+  .warn ul {
+    margin: var(--ps-space-1) 0;
+    padding-left: 1.2em;
   }
   .branch {
     font-weight: 600;

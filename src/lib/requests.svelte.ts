@@ -9,6 +9,7 @@ export type SiteWindow =
   | "tools"
   | "git"
   | "environments"
+  | "share"
   | "terminal"
   | "backup"
   | "details"
