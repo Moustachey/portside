@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "laravel",
   "name": "Laravel Pack",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Adds a one-click Laravel starter: a fresh Laravel app, set up and running.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/laravel",
@@ -120,6 +120,26 @@
           }
         ]
       }
+    ]
+  },
+  "gitignore": {
+    "laravel": [
+      [
+        "/public/storage",
+        "Link to uploaded files"
+      ],
+      [
+        "/public/hot",
+        "Vite development server marker"
+      ],
+      [
+        "/public/build",
+        "Built front-end files"
+      ],
+      [
+        "/storage/*.key",
+        "Encryption keys"
+      ]
     ]
   }
 }

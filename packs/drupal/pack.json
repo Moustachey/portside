@@ -2,12 +2,19 @@
   "schemaVersion": 1,
   "id": "drupal",
   "name": "Drupal Pack",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Adds a one-click Drupal starter (installed with Drush, with an admin login ready) and a link to the admin area.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/drupal",
-  "stacks": ["drupal11", "drupal10"],
-  "permissions": ["run-ddev", "write-project-files", "network"],
+  "stacks": [
+    "drupal11",
+    "drupal10"
+  ],
+  "permissions": [
+    "run-ddev",
+    "write-project-files",
+    "network"
+  ],
   "ddevAddons": [],
   "starters": [
     {
@@ -16,10 +23,37 @@
       "description": "The latest Drupal, installed with Drush, with an admin login ready.",
       "login": true,
       "steps": [
-        { "args": ["config", "--project-name={name}", "--project-type=drupal11", "--docroot=web"], "doneWhen": ".ddev/config.yaml" },
-        { "args": ["start", "-y"] },
-        { "args": ["composer", "create-project", "drupal/recommended-project"], "doneWhen": "web/core" },
-        { "args": ["composer", "require", "drush/drush"], "doneWhen": "vendor/bin/drush" },
+        {
+          "args": [
+            "config",
+            "--project-name={name}",
+            "--project-type=drupal11",
+            "--docroot=web"
+          ],
+          "doneWhen": ".ddev/config.yaml"
+        },
+        {
+          "args": [
+            "start",
+            "-y"
+          ]
+        },
+        {
+          "args": [
+            "composer",
+            "create-project",
+            "drupal/recommended-project"
+          ],
+          "doneWhen": "web/core"
+        },
+        {
+          "args": [
+            "composer",
+            "require",
+            "drush/drush"
+          ],
+          "doneWhen": "vendor/bin/drush"
+        },
         {
           "args": [
             "drush",
@@ -35,15 +69,108 @@
       ]
     }
   ],
-  "adminLinks": { "drupal11": "/user/login", "drupal10": "/user/login" },
+  "adminLinks": {
+    "drupal11": "/user/login",
+    "drupal10": "/user/login"
+  },
   "siteActions": {
     "drupal11": [
-      { "id": "cache-rebuild", "label": "Clear caches", "hint": "Rebuilds Drupal's caches (drush cache:rebuild).", "steps": [["drush", "cache:rebuild"]] },
-      { "id": "update-db", "label": "Run database updates", "hint": "Applies pending updates after code changes. A database snapshot is taken first.", "steps": [["drush", "updatedb", "-y"]], "snapshotFirst": true }
+      {
+        "id": "cache-rebuild",
+        "label": "Clear caches",
+        "hint": "Rebuilds Drupal's caches (drush cache:rebuild).",
+        "steps": [
+          [
+            "drush",
+            "cache:rebuild"
+          ]
+        ]
+      },
+      {
+        "id": "update-db",
+        "label": "Run database updates",
+        "hint": "Applies pending updates after code changes. A database snapshot is taken first.",
+        "steps": [
+          [
+            "drush",
+            "updatedb",
+            "-y"
+          ]
+        ],
+        "snapshotFirst": true
+      }
     ],
     "drupal10": [
-      { "id": "cache-rebuild", "label": "Clear caches", "hint": "Rebuilds Drupal's caches (drush cache:rebuild).", "steps": [["drush", "cache:rebuild"]] },
-      { "id": "update-db", "label": "Run database updates", "hint": "Applies pending updates after code changes. A database snapshot is taken first.", "steps": [["drush", "updatedb", "-y"]], "snapshotFirst": true }
+      {
+        "id": "cache-rebuild",
+        "label": "Clear caches",
+        "hint": "Rebuilds Drupal's caches (drush cache:rebuild).",
+        "steps": [
+          [
+            "drush",
+            "cache:rebuild"
+          ]
+        ]
+      },
+      {
+        "id": "update-db",
+        "label": "Run database updates",
+        "hint": "Applies pending updates after code changes. A database snapshot is taken first.",
+        "steps": [
+          [
+            "drush",
+            "updatedb",
+            "-y"
+          ]
+        ],
+        "snapshotFirst": true
+      }
+    ]
+  },
+  "gitignore": {
+    "drupal11": [
+      [
+        "web/core/",
+        "Drupal core (Composer brings it back)"
+      ],
+      [
+        "web/modules/contrib/",
+        "Contributed modules (Composer brings them back)"
+      ],
+      [
+        "web/themes/contrib/",
+        "Contributed themes (Composer brings them back)"
+      ],
+      [
+        "web/profiles/contrib/",
+        "Contributed profiles (Composer brings them back)"
+      ],
+      [
+        "web/sites/*/files/",
+        "Uploaded files"
+      ]
+    ],
+    "drupal10": [
+      [
+        "web/core/",
+        "Drupal core (Composer brings it back)"
+      ],
+      [
+        "web/modules/contrib/",
+        "Contributed modules (Composer brings them back)"
+      ],
+      [
+        "web/themes/contrib/",
+        "Contributed themes (Composer brings them back)"
+      ],
+      [
+        "web/profiles/contrib/",
+        "Contributed profiles (Composer brings them back)"
+      ],
+      [
+        "web/sites/*/files/",
+        "Uploaded files"
+      ]
     ]
   }
 }

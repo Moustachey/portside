@@ -3,6 +3,7 @@
   import { save, open } from "@tauri-apps/plugin-dialog";
   import { api, errorMessage, type AppInfo, type GlobalSettings, type InstalledApp, type Kit, type Settings } from "../lib/api";
   import { applyCustomCss } from "../lib/theme";
+  import SyncSettings from "../components/SyncSettings.svelte";
   import PacksSection from "../components/PacksSection.svelte";
   import { fixer } from "../lib/fixes.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -266,6 +267,11 @@
     {:else}
       <p class="hint muted">At least one of these stays on, so you can always get back to Portside.</p>
     {/if}
+
+    <label class="check">
+      <input type="checkbox" checked={settings.showDocker} onchange={(e) => update({ showDocker: e.currentTarget.checked }, e.currentTarget)} />
+      Show a Docker page in the sidebar (containers and volumes, and which site each belongs to)
+    </label>
 
     <fieldset>
       <legend class="muted">When I close the window</legend>
@@ -571,6 +577,8 @@
       {info.sandbox ? "On now." : "Off now."} Changes take effect after restarting Portside. On by default in development builds.
     </p>
   </section>
+
+  <SyncSettings {onChange} />
 
   <section class="card pad">
     <h2>Backup</h2>

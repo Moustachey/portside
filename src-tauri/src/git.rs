@@ -355,3 +355,91 @@ mod tests {
         assert!(!safe_remote("ext::sh -c x"));
     }
 }
+
+/// .gitignore lines that suit almost any site: `(pattern, why)`. DDEV's
+/// own `.ddev/.gitignore` already covers the files it makes.
+pub const CORE_IGNORE: &[(&str, &str)] = &[
+    (".DS_Store", "macOS folder settings"),
+    ("Thumbs.db", "Windows picture previews"),
+    (".idea/", "PhpStorm settings"),
+    (
+        "node_modules/",
+        "Node.js packages (npm install brings them back)",
+    ),
+    (
+        "vendor/",
+        "Composer packages (composer install brings them back)",
+    ),
+    (".env", "Secrets and this computer's settings"),
+    ("*.sql", "Database exports"),
+    ("*.sql.gz", "Database exports"),
+    ("*.log", "Log files"),
+];
+
+/// A pattern Portside will write into .gitignore: one plain line.
+pub fn safe_ignore_line(line: &str) -> bool {
+    !line.trim().is_empty()
+        && line.len() <= 200
+        && line == line.trim()
+        && !line.starts_with('#')
+        && !line.chars().any(|c| c.is_control())
+}
+
+/// Suggested lines not in `existing` yet (the current .gitignore text).
+pub fn missing_ignores(existing: &str, suggested: &[(String, String)]) -> Vec<(String, String)> {
+    let have: std::collections::HashSet<&str> = existing
+        .lines()
+        .map(|l| l.trim().trim_start_matches('/'))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    suggested
+        .iter()
+        .filter(|(l, _)| !have.contains(l.trim_start_matches('/')) && seen.insert(l.clone()))
+        .cloned()
+        .collect()
+}
+
+/// `existing` with `lines` added at the end under a short heading.
+pub fn with_ignores(existing: &str, lines: &[String]) -> String {
+    let mut out = existing.to_string();
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out.push_str("# Added by Portside\n");
+    for l in lines {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod ignore_tests {
+    use super::*;
+
+    #[test]
+    fn only_missing_lines_are_suggested() {
+        let s = vec![
+            (".env".to_string(), "x".to_string()),
+            ("vendor/".to_string(), "y".to_string()),
+            ("vendor/".to_string(), "dup".to_string()),
+        ];
+        let m = missing_ignores("/.env\n# c\n", &s);
+        assert_eq!(m, vec![("vendor/".to_string(), "y".to_string())]);
+    }
+
+    #[test]
+    fn lines_are_appended_safely() {
+        assert_eq!(with_ignores("", &["a".into()]), "# Added by Portside\na\n");
+        assert_eq!(
+            with_ignores("x", &["a".into()]),
+            "x\n\n# Added by Portside\na\n"
+        );
+        assert!(!safe_ignore_line("a\nb"));
+        assert!(!safe_ignore_line("# c"));
+        assert!(safe_ignore_line("wp-content/uploads/"));
+    }
+}

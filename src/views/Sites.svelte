@@ -97,6 +97,12 @@
     }
   }
   $effect(() => {
+    // Notes and servers can arrive from another computer (settings sync).
+    const reload = () => loadExtras();
+    window.addEventListener("portside:synced", reload);
+    return () => window.removeEventListener("portside:synced", reload);
+  });
+  $effect(() => {
     // Reload when the list of sites changes.
     void projects.map((p) => p.name + p.approot).join();
     loadExtras();

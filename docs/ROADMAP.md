@@ -81,6 +81,9 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Copy a site's files and database from a server into the local site (a snapshot first; Packs say how to export the database)
 - [x] Git branches: switch and create, plus a check for secrets (keys, tokens, .env files) before each commit
 - [x] Open a site on your phone or another computer on your network, with a QR code
+- [x] Settings sync between your computers through your own cloud folder, end-to-end encrypted
+- [x] Suggested .gitignore lines per site (core and Packs)
+- [x] Optional Docker page: containers and volumes, which site each belongs to, and safe actions
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next
@@ -92,8 +95,6 @@ Plans change as we learn, so treat this as a direction, not a promise.
 
 - Sharing sites on your network or with a public link
 - Performance and resource dashboards
-- An optional Docker view in the sidebar: every container and volume, which site each belongs to, how they differ, and safe actions on them
-- Settings sync between your computers
 - A VS Code extension that works on its own and better with the app
 
 Ideas and bug reports are welcome in [GitHub Issues](https://github.com/Moustachey/portside/issues).

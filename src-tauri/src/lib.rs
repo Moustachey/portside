@@ -13,6 +13,7 @@ mod dbtools;
 mod ddev;
 mod details;
 mod devmode;
+mod dockerview;
 mod doctor;
 mod engine;
 mod error;
@@ -34,6 +35,7 @@ mod scratch;
 mod settings;
 mod shell;
 mod sites;
+mod sync;
 mod system;
 mod terminal;
 mod translate;
@@ -111,6 +113,8 @@ pub fn run() {
             autobackup::start(handle.clone());
             // Scratch sites past their date are deleted (none by default).
             scratch::start(handle.clone());
+            // Settings sync through the person's own cloud folder (off by default).
+            sync::start(handle.clone());
             // Admin logins saved by older versions move into the keychain.
             if let Ok(dir) = handle.path().app_data_dir() {
                 sites::Logins::new(&dir).migrate();
@@ -163,6 +167,13 @@ pub fn run() {
             commands::get_settings,
             commands::update_settings,
             commands::export_settings,
+            commands::sync_status,
+            commands::docker_overview,
+            commands::docker_container_action,
+            commands::docker_remove_volume,
+            commands::sync_turn_on,
+            commands::sync_turn_off,
+            commands::sync_now,
             commands::import_settings,
             commands::ddev_info,
             commands::engine_status,
@@ -224,6 +235,8 @@ pub fn run() {
             commands::git_branches,
             commands::git_switch,
             commands::git_scan,
+            commands::git_ignore_suggestions,
+            commands::git_ignore_add,
             commands::site_tool_rows,
             commands::site_tool_run,
             commands::site_form_preview,

@@ -102,6 +102,12 @@ pub struct Settings {
     pub auto_backup_days: u32,
     /// Automatic backups kept per site in that folder (1 to 50).
     pub auto_backup_keep: u32,
+    /// Settings sync: a folder the person's own cloud storage keeps in step
+    /// between computers (iCloud Drive, Dropbox, OneDrive, Google Drive,
+    /// a network share). None = sync off.
+    pub sync_folder: Option<String>,
+    /// Show the Docker page (containers and volumes) in the sidebar.
+    pub show_docker: bool,
 }
 
 /// Accent colours Portside ships (see tokens.css).
@@ -137,6 +143,8 @@ impl Default for Settings {
             auto_backup_folder: None,
             auto_backup_days: 7,
             auto_backup_keep: 4,
+            sync_folder: None,
+            show_docker: false,
         }
     }
 }
@@ -337,6 +345,8 @@ impl Settings {
             builtin_engine: here.builtin_engine,
             watched_folders: here.watched_folders.clone(),
             site_browsers: here.site_browsers.clone(),
+            auto_backup_folder: here.auto_backup_folder.clone(),
+            sync_folder: here.sync_folder.clone(),
             ..self
         }
     }

@@ -46,6 +46,10 @@ export interface Settings {
   autoBackupFolder: string | null;
   autoBackupDays: number;
   autoBackupKeep: number;
+  /** Folder kept in step by the person's cloud storage; null = sync off. */
+  syncFolder: string | null;
+  /** Show the Docker page in the sidebar. */
+  showDocker: boolean;
 }
 
 export interface DiskUse {
@@ -281,6 +285,49 @@ export interface ScanResult {
   tooBroad: boolean;
 }
 
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports: string;
+  volumes: string[];
+  site: string | null;
+  ddev: boolean;
+}
+
+export interface DockerVolume {
+  name: string;
+  driver: string;
+  usedBy: string[];
+  site: string | null;
+  ddev: boolean;
+  holds: string;
+}
+
+export interface DockerOverview {
+  available: boolean;
+  containers: DockerContainer[];
+  volumes: DockerVolume[];
+}
+
+export interface SyncStatus {
+  folder: string | null;
+  hasPassphrase: boolean;
+  /** Seconds since 1970; 0 = never. */
+  lastOk: number;
+  lastFrom: string;
+  problem: string;
+  thisDevice: string;
+}
+
+export interface SyncReport {
+  applied: boolean;
+  written: boolean;
+  fromDevice: string;
+}
+
 export interface StarterInfo {
   key: string;
   label: string;
@@ -475,6 +522,15 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   updateSettings: (settings: Settings) => invoke<Settings>("update_settings", { settings }),
   exportSettings: (path: string) => invoke<void>("export_settings", { path }),
+  gitIgnoreSuggestions: (name: string) => invoke<{ line: string; why: string }[]>("git_ignore_suggestions", { name }),
+  gitIgnoreAdd: (name: string, lines: string[]) => invoke<number>("git_ignore_add", { name, lines }),
+  dockerOverview: () => invoke<DockerOverview>("docker_overview"),
+  dockerContainerAction: (id: string, action: "start" | "stop" | "remove") => invoke<void>("docker_container_action", { id, action }),
+  dockerRemoveVolume: (name: string) => invoke<void>("docker_remove_volume", { name }),
+  syncStatus: () => invoke<SyncStatus>("sync_status"),
+  syncTurnOn: (folder: string, passphrase: string) => invoke<SyncReport>("sync_turn_on", { folder, passphrase }),
+  syncTurnOff: () => invoke<void>("sync_turn_off"),
+  syncNow: () => invoke<SyncReport>("sync_now"),
   importSettings: (path: string) => invoke<Settings>("import_settings", { path }),
   ddevInfo: () => invoke<DdevInfo>("ddev_info"),
   engineStatus: () => invoke<EngineStatus>("engine_status"),

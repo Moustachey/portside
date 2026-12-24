@@ -34,6 +34,9 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - A Library of files you keep (such as downloaded extensions) to install into sites, and one-click actions from Packs.
 - Copy a site from another local development app into DDEV, where a Pack supports that app (the original is never changed).
 - Packs can add lists and tools for existing sites, such as extensions, users and on/off settings.
+- Sync settings, site notes and server details between your computers through your own cloud folder, end-to-end encrypted with your passphrase (logins and licence keys never sync).
+- Suggested `.gitignore` lines for each site, from the core and from Packs.
+- An optional Docker page: every container and volume, which site each belongs to, and safe actions (nothing is removed without asking).
 - Automatic updates from GitHub Releases.
 
 Portside can install or repair DDEV for you (no password or terminal). On Windows it can also run Docker for you in its own small Linux system, and on macOS (experimental) in its own small virtual machine, so no Docker app is needed. For now a Docker provider needs to be installed already; first-run setup will handle that too.

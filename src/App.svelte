@@ -12,13 +12,14 @@
   import Health from "./views/Health.svelte";
   import Setup from "./views/Setup.svelte";
   import SettingsView from "./views/Settings.svelte";
+  import Docker from "./views/Docker.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import Tour from "./components/Tour.svelte";
   import type { Command } from "./lib/palette";
   import { copyText } from "./lib/clipboard";
   import { siteRequests, type SiteWindow } from "./lib/requests.svelte";
 
-  type View = "sites" | "health" | "settings";
+  type View = "sites" | "health" | "docker" | "settings";
   let view = $state<View>("sites");
   let settings = $state<Settings | null>(null);
   let info = $state<AppInfo | null>(null);
@@ -61,6 +62,7 @@
       { id: "go-sites", label: "Sites", hint: "Go to", run: go("sites") },
       { id: "go-health", label: "Health", hint: "Go to", keywords: "doctor problems fix", run: go("health") },
       { id: "go-settings", label: "Settings", hint: "Go to", keywords: "preferences browser editor", run: go("settings") },
+      ...(settings?.showDocker ? [{ id: "go-docker", label: "Docker", hint: "Go to", keywords: "containers volumes", run: go("docker") }] : []),
       { id: "new-site", label: "New site", keywords: "create", run: () => ((view = "sites"), (startCreating = true)) },
       { id: "add-folder", label: "Add folder…", keywords: "existing import", run: () => ((view = "sites"), (startAdding = true)) },
       { id: "refresh", label: "Refresh sites", run: () => refresh() },
@@ -292,6 +294,12 @@
           runChecks(true);
         }
       });
+      unlisten.push(
+        await listen("sync://applied", async () => {
+          onSettingsChange(await api.getSettings());
+          window.dispatchEvent(new Event("portside:synced"));
+        }),
+      );
       unlisten.push(await listen<string>("tray://action", (e) => globalAction(e.payload as Action)));
       unlisten.push(await listen<{ action: string; name: string }>("tray://site", (e) => traySite(e.payload.action, e.payload.name)));
       await refresh();
@@ -319,11 +327,12 @@
     };
   });
 
-  const nav: { id: View; label: string }[] = [
+  const nav = $derived<{ id: View; label: string }[]>([
     { id: "sites", label: "Sites" },
     { id: "health", label: "Health" },
+    ...(settings?.showDocker ? [{ id: "docker" as View, label: "Docker" }] : []),
     { id: "settings", label: "Settings" },
-  ];
+  ]);
 </script>
 
 <svelte:window onkeydown={shortcuts} />
@@ -395,6 +404,8 @@
       />
     {:else if view === "health"}
       <Health {checks} onRecheck={() => runChecks(true)} />
+    {:else if view === "docker" && settings?.showDocker}
+      <Docker sandbox={info?.sandbox ?? false} />
     {:else if settings && info}
       <SettingsView {settings} {info} onChange={onSettingsChange} onPacksChanged={packsChanged} onCheckUpdates={() => checkUpdates(true)} />
     {/if}

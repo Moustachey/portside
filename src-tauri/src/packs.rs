@@ -160,6 +160,10 @@ pub struct Manifest {
     /// Other local development apps to copy sites from.
     #[serde(default)]
     pub import_sources: Vec<ImportSourceDef>,
+    /// Lines to suggest for a site's .gitignore, per DDEV project type:
+    /// each `[pattern, why]`.
+    #[serde(default)]
+    pub gitignore: BTreeMap<String, Vec<[String; 2]>>,
 }
 
 /// Where another local development app keeps its sites, so Portside can
@@ -1219,7 +1223,27 @@ pub fn check(text: &str, folder: &str) -> (Option<Manifest>, Vec<String>) {
             }
         }
     }
+    for (kind, lines) in &manifest.gitignore {
+        for [line, why] in lines {
+            if !crate::git::safe_ignore_line(line) || why.is_empty() || why.len() > 80 {
+                problems.push(format!(
+                    "gitignore for {kind}: \"{line}\" needs a simple pattern and a short reason."
+                ));
+            }
+        }
+    }
     (Some(manifest), problems)
+}
+
+/// .gitignore lines switched-on Packs suggest for a project type.
+pub fn gitignore(user_dir: Option<&Path>, enabled: &[String], kind: &str) -> Vec<(String, String)> {
+    list(user_dir, enabled)
+        .into_iter()
+        .filter(|p| p.enabled && p.problems.is_empty())
+        .filter_map(|p| p.manifest)
+        .flat_map(|mut m| m.gitignore.remove(kind).unwrap_or_default())
+        .map(|[line, why]| (line, why))
+        .collect()
 }
 
 /// List built-in Packs, then user Packs found in `user_dir`.

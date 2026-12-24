@@ -21,6 +21,14 @@
   let branches = $state<{ current: string; local: string[] }>({ current: "", local: [] });
   let newBranch = $state("");
   let secrets = $state<{ path: string; what: string }[] | null>(null);
+  let ignores = $state<{ line: string; why: string }[]>([]);
+  let ignorePicked = $state<Record<string, boolean>>({});
+
+  async function loadIgnores() {
+    ignores = await api.gitIgnoreSuggestions(project.name).catch(() => []);
+    ignorePicked = Object.fromEntries(ignores.map((i) => [i.line, true]));
+  }
+  const ignoreChosen = $derived(ignores.filter((i) => ignorePicked[i.line]).map((i) => i.line));
 
   // A new selection needs a new check.
   $effect(() => {
@@ -57,7 +65,10 @@
     error = null;
     try {
       status = await api.gitStatus(project.name);
-      if (status.repo) loadBranches();
+      if (status.repo) {
+        loadBranches();
+        loadIgnores();
+      }
       picked = Object.fromEntries(status.changes.map((c) => [c.path, true]));
       if (diffFor && !status.changes.some((c) => c.path === diffFor)) diffFor = null;
     } catch (e) {
@@ -250,6 +261,35 @@
     {/if}
   {/if}
 
+  {#if status?.repo && ignores.length}
+    <details class="ignores">
+      <summary>Files Git could leave out ({ignores.length} suggested for .gitignore)</summary>
+      <p class="muted small">
+        These are usually rebuilt, private or too big for Git. Ticked lines are added to the end of the site's .gitignore; the rest
+        of the file stays as it is. Files Git already tracks stay tracked.
+      </p>
+      {#each ignores as i (i.line)}
+        <label class="row">
+          <input type="checkbox" bind:checked={ignorePicked[i.line]} />
+          <span class="mono">{i.line}</span>
+          <span class="muted small">{i.why}</span>
+        </label>
+      {/each}
+      <div class="bar end">
+        <button
+          class="btn"
+          disabled={busy || ignoreChosen.length === 0}
+          onclick={() =>
+            step(async () => {
+              const n = await api.gitIgnoreAdd(project.name, ignoreChosen);
+              await loadIgnores();
+              return `Added ${n} ${n === 1 ? "line" : "lines"} to .gitignore.`;
+            })}>Add to .gitignore</button
+        >
+      </div>
+    </details>
+  {/if}
+
   <div class="buttons">
     <button class="btn" onclick={() => dialog.close()}>Close</button>
   </div>
@@ -291,6 +331,19 @@
   }
   .grow {
     flex: 1;
+  }
+  .ignores {
+    margin-top: var(--ps-space-3);
+  }
+  .ignores summary {
+    cursor: pointer;
+    margin-bottom: var(--ps-space-2);
+  }
+  .ignores .row {
+    display: flex;
+    align-items: center;
+    gap: var(--ps-space-2);
+    padding: 2px 0;
   }
   .newbranch {
     display: flex;

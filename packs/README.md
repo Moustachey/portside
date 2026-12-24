@@ -43,6 +43,7 @@ Each Pack is a folder with a `pack.json` at its root:
 | `libraryInstall` | Optional. Ways to install a file from the Library into a site per DDEV project type (see below). |
 | `serverPull` | Optional. How to copy a site's database from an SSH server, per DDEV project type (see below). |
 | `importSources` | Optional. Other local development apps whose sites can be copied into new DDEV sites (see below). |
+| `gitignore` | Optional. Lines to suggest for a site's `.gitignore`, per DDEV project type: each `["pattern", "why"]`, shown in the Git window. |
 | `siteForms` | Optional. Small forms with a preview for existing sites per DDEV project type, shown under Tools (see below). |
 
 ### Starters

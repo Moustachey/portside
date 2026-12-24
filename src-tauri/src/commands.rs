@@ -83,6 +83,95 @@ pub fn update_settings(
     Ok(settings)
 }
 
+async fn site_names(state: &State<'_, SettingsState>) -> Vec<String> {
+    match ddev_binary(state) {
+        Ok(bin) => ddev::list(&bin)
+            .await
+            .map(|l| l.into_iter().map(|p| p.name).collect())
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// The optional Docker page: containers and volumes, linked to sites.
+#[tauri::command]
+pub async fn docker_overview(
+    state: State<'_, SettingsState>,
+) -> AppResult<crate::dockerview::Overview> {
+    let sites = site_names(&state).await;
+    Ok(crate::dockerview::overview(&sites).await)
+}
+
+#[tauri::command]
+pub async fn docker_container_action(
+    state: State<'_, SettingsState>,
+    id: String,
+    action: String,
+) -> AppResult<()> {
+    let sites = site_names(&state).await;
+    let ov = crate::dockerview::overview(&sites).await;
+    let c = ov.containers.iter().find(|c| c.id == id).ok_or_else(|| {
+        AppError::InvalidSettings("That container has gone. Refresh the list.".into())
+    })?;
+    crate::dockerview::check_container(c, &action, crate::devmode::sandbox_home().is_some())?;
+    crate::dockerview::container_action(&c.id, &action).await
+}
+
+#[tauri::command]
+pub async fn docker_remove_volume(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<()> {
+    let sites = site_names(&state).await;
+    let ov = crate::dockerview::overview(&sites).await;
+    let v = ov.volumes.iter().find(|v| v.name == name).ok_or_else(|| {
+        AppError::InvalidSettings("That volume has gone. Refresh the list.".into())
+    })?;
+    let mine: std::collections::BTreeSet<String> =
+        sites::CreatedSites::new(&app.path().app_data_dir()?)
+            .all()
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+    crate::dockerview::check_volume(
+        v,
+        &sites.into_iter().collect(),
+        &mine,
+        crate::devmode::sandbox_home().is_some(),
+    )?;
+    crate::dockerview::remove_volume(&v.name).await
+}
+
+/// Settings sync between computers (see sync.rs).
+#[tauri::command]
+pub fn sync_status(app: AppHandle) -> AppResult<crate::sync::Status> {
+    crate::sync::status(&app)
+}
+
+#[tauri::command]
+pub async fn sync_turn_on(
+    app: AppHandle,
+    folder: String,
+    passphrase: String,
+) -> AppResult<crate::sync::Report> {
+    tauri::async_runtime::spawn_blocking(move || crate::sync::turn_on(&app, &folder, &passphrase))
+        .await
+        .map_err(|e| AppError::InvalidSettings(e.to_string()))?
+}
+
+#[tauri::command]
+pub fn sync_turn_off(app: AppHandle) -> AppResult<()> {
+    crate::sync::turn_off(&app)
+}
+
+#[tauri::command]
+pub async fn sync_now(app: AppHandle) -> AppResult<crate::sync::Report> {
+    tauri::async_runtime::spawn_blocking(move || crate::sync::run(&app, false))
+        .await
+        .map_err(|e| AppError::InvalidSettings(e.to_string()))?
+}
+
 #[tauri::command]
 pub fn export_settings(app: AppHandle, state: State<SettingsState>, path: String) -> AppResult<()> {
     let version = app.package_info().version.to_string();
@@ -4187,6 +4276,73 @@ pub async fn git_switch(
 }
 
 /// Look for secrets in what would be committed (all changes, or `paths`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IgnoreSuggestion {
+    line: String,
+    why: String,
+}
+
+async fn ignore_suggestions(
+    app: &AppHandle,
+    state: &State<'_, SettingsState>,
+    name: &str,
+) -> AppResult<(PathBuf, Vec<(String, String)>)> {
+    let bin = ddev_binary(state)?;
+    let (project, dir) = site_folder(&bin, name).await?;
+    let mut all: Vec<(String, String)> = crate::git::CORE_IGNORE
+        .iter()
+        .map(|(l, w)| (l.to_string(), w.to_string()))
+        .collect();
+    all.extend(packs::gitignore(
+        Some(&packs_dir(app)?),
+        &current_settings(state).enabled_packs,
+        &project.project_type.to_lowercase(),
+    ));
+    let existing = std::fs::read_to_string(dir.join(".gitignore")).unwrap_or_default();
+    Ok((dir, crate::git::missing_ignores(&existing, &all)))
+}
+
+/// .gitignore lines worth adding that the site doesn't have yet.
+#[tauri::command]
+pub async fn git_ignore_suggestions(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<Vec<IgnoreSuggestion>> {
+    let (_, list) = ignore_suggestions(&app, &state, &name).await?;
+    Ok(list
+        .into_iter()
+        .map(|(line, why)| IgnoreSuggestion { line, why })
+        .collect())
+}
+
+/// Add chosen suggestions to the site's .gitignore (only lines Portside
+/// suggested; the rest of the file is kept as is).
+#[tauri::command]
+pub async fn git_ignore_add(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    lines: Vec<String>,
+) -> AppResult<usize> {
+    sandbox_allows(&app, &name, "changed")?;
+    let (dir, list) = ignore_suggestions(&app, &state, &name).await?;
+    let chosen: Vec<String> = list
+        .into_iter()
+        .map(|(l, _)| l)
+        .filter(|l| lines.contains(l) && crate::git::safe_ignore_line(l))
+        .collect();
+    if chosen.is_empty() {
+        return Ok(0);
+    }
+    let path = dir.join(".gitignore");
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    std::fs::write(&path, crate::git::with_ignores(&existing, &chosen))?;
+    log::info!("added {} line(s) to {name}'s .gitignore", chosen.len());
+    Ok(chosen.len())
+}
+
 #[tauri::command]
 pub async fn git_scan(
     state: State<'_, SettingsState>,
