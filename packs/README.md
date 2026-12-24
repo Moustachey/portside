@@ -220,11 +220,11 @@ For sites Portside created with a saved admin login, a Pack can make the Admin b
 
 Where Portside looks:
 
-- **Built-in Packs**: folders here in `packs/`, compiled into the app. Current: `hello` (sample), `laravel` and `wordpress`. Each adds a one-click starter; the `wordpress` Pack also adds an Admin button with one-click login, site settings
+- **Built-in Packs**: folders here in `packs/`, compiled into the app. Current: `drupal`, `hello` (sample), `laravel` and `wordpress`. Each adds a one-click starter; the `wordpress` Pack also adds an Admin button with one-click login, site settings
   (core version, debug mode, maintenance mode), lists of plugins, themes and users, a tool to replace an address
   everywhere in the database, copying sites from the Local app, quick actions (update everything, clear caches, refresh permalinks), installing plugin or theme files from the Library,
   and licence keys for some commercial plugins. The `laravel` Pack also adds quick actions (migrations, caches,
-  seeding) and a list of routes.
+  seeding) and a list of routes. The `drupal` Pack adds quick actions (clear caches, database updates).
 - **Your own Packs**: `packs/<id>/pack.json` inside Portside's data folder (see Settings > Packs).
 
 Packs are data only: Portside runs their steps itself and never loads code from a Pack into the app. Pack tools appear as lists and forms in the app; Packs never add their own screens or code.

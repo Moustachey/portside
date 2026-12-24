@@ -6,7 +6,7 @@ Plans change as we learn, so treat this as a direction, not a promise.
 ## Now: first alpha
 
 - [x] Site list with live status; start, stop, restart, start all, stop all, power off
-- [x] Create a site: PHP, static HTML, or a one-click starter from a Pack (Laravel and WordPress so far)
+- [x] Create a site: PHP, static HTML, a custom setup (choose the project type, PHP, database, web server and web folder), or a one-click starter from a Pack (Drupal, Laravel and WordPress so far)
 - [x] Add a folder you already have as a site
 - [x] Detects operating system settings that block Docker (Windows WSL and virtualisation, macOS virtual machines, Linux docker group and service) and shows what to do first, with one-click fixes where possible
 - [x] Health page with fixes in one click (start Docker, free up web ports, trust HTTPS)
@@ -24,7 +24,7 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Trust HTTPS on macOS and Linux without a terminal (the system's own password window)
 - [x] Live site logs (web server, PHP and database) with search
 - [x] Built-in mail inbox: read the emails a site sends without leaving the app
-- [x] Remove a site, with a database backup first (files are always kept)
+- [x] Remove a site, with a database backup first (files are kept unless you choose to move them to the Trash)
 - [x] Rename sites (the database comes along, with a snapshot kept)
 - [x] Remember admin logins in the system keychain (macOS, Windows)
 - [x] One-click admin login for sites Portside created (from Packs)
@@ -91,6 +91,7 @@ Plans change as we learn, so treat this as a direction, not a promise.
 
 - Sharing sites on your network or with a public link
 - Performance and resource dashboards
+- An optional Docker view in the sidebar: every container and volume, which site each belongs to, how they differ, and safe actions on them
 - Settings sync between your computers
 - A VS Code extension that works on its own and better with the app
 

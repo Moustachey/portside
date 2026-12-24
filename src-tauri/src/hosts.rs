@@ -318,6 +318,19 @@ pub async fn add(hosts: &[String]) -> AppResult<()> {
         )));
     }
     log::info!("adding hosts lines for {}", hosts.join(", "));
+    // Ask once for the helper (it adds addresses without asking again),
+    // rather than for each site's address.
+    if !helper_ready().await {
+        match install_helper().await {
+            Ok(_) => log::info!("hosts helper set up while adding a site address"),
+            Err(AppError::Fix(msg)) if msg.contains("window was closed") => {
+                return Err(AppError::Fix(msg));
+            }
+            Err(e) => {
+                log::warn!("hosts helper couldn't be set up ({e}); asking for this address only")
+            }
+        }
+    }
     if cfg!(windows) && helper_ready().await {
         if win_helper("add", hosts).await {
             return Ok(());

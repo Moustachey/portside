@@ -1203,9 +1203,18 @@ mod tests {
 
     #[test]
     fn built_in_starters_plan_cleanly() {
-        let on: Vec<String> = vec!["wordpress".into(), "laravel".into()];
-        for info in packs::starters(None, &on) {
-            let st = packs::find_starter(None, &on, &info.key).unwrap();
+        let on: Vec<String> = vec!["drupal".into(), "wordpress".into(), "laravel".into()];
+        let mut all: Vec<(String, packs::StarterDef)> = packs::starters(None, &on)
+            .into_iter()
+            .map(|info| {
+                (
+                    info.key.clone(),
+                    packs::find_starter(None, &on, &info.key).unwrap(),
+                )
+            })
+            .collect();
+        all.push(("custom".into(), packs::custom_starter()));
+        for (key, st) in all {
             let login = SiteLogin {
                 user: "admin".into(),
                 password: "pw".into(),
@@ -1222,7 +1231,7 @@ mod tests {
                 assert!(
                     s.args.iter().all(|a| !a.contains('{')),
                     "{}: {:?}",
-                    info.key,
+                    key,
                     s.args
                 );
             }

@@ -1906,6 +1906,7 @@ fn resolve_template(app: &AppHandle, settings: &Settings, template: &str) -> App
     match template {
         "php" => Ok(Template::Basic(BasicKind::Php)),
         "static" => Ok(Template::Basic(BasicKind::Static)),
+        "custom" => Ok(Template::Starter(packs::custom_starter())),
         key => {
             let dir = packs_dir(app)?;
             packs::find_starter(Some(&dir), &settings.enabled_packs, key)
@@ -2336,7 +2337,9 @@ pub async fn remove_site(
     state: State<'_, SettingsState>,
     name: String,
     keep_backup: bool,
+    delete_files: Option<bool>,
 ) -> AppResult<JobStarted> {
+    let delete_files = delete_files.unwrap_or(false);
     // In the sandbox, only sites Portside created may be deleted: an added
     // site is someone's real site, shared with their own DDEV.
     sandbox_allows(
@@ -2345,7 +2348,79 @@ pub async fn remove_site(
         "deleted (sites you added can only be taken off the list)",
     )?;
     let bin = ddev_binary(&state)?;
-    ddev::spawn_job(&app, bin, logs::remove_args(&name, keep_backup)?)
+    if delete_files {
+        // Remember the folder now: once DDEV forgets the site, only this
+        // record says which folder was its own.
+        let (_, dir) = site_folder(&bin, &name).await?;
+        check_trashable(&dir, &current_settings(&state))?;
+        if let Ok(mut pending) = PENDING_TRASH.lock() {
+            pending.insert(name.clone(), dir);
+        }
+    }
+    ddev::spawn_job(
+        &app,
+        bin,
+        logs::remove_args(&name, keep_backup && !delete_files)?,
+    )
+}
+
+/// Folders of removed sites waiting to go to the Trash (site to folder).
+static PENDING_TRASH: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, PathBuf>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// A site folder may go to the Trash: a real folder with a .ddev folder,
+/// and never a home folder, a sites folder or a drive's root.
+fn check_trashable(dir: &std::path::Path, settings: &settings::Settings) -> AppResult<()> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    let sites = effective_sites_folder(settings);
+    let bad = dir.parent().is_none()
+        || dir.components().count() < 3
+        || home.as_deref() == Some(dir)
+        || sites == dir
+        || settings
+            .watched_folders
+            .iter()
+            .any(|w| std::path::Path::new(w) == dir)
+        || !dir.join(".ddev").is_dir();
+    if bad {
+        return Err(AppError::InvalidSettings(
+            "Portside won't delete that folder: it holds more than this site. Remove the site, then delete its files yourself.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// After a removal with "delete files", move the site's folder to the
+/// Trash (Recycle Bin on Windows), so it can still be put back.
+#[tauri::command]
+pub async fn trash_removed_site(
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<String> {
+    let dir = PENDING_TRASH
+        .lock()
+        .ok()
+        .and_then(|mut p| p.remove(&name))
+        .ok_or_else(|| {
+            AppError::InvalidSettings("Nothing is waiting to be deleted for that site.".into())
+        })?;
+    let bin = ddev_binary(&state)?;
+    if find_project(&bin, &name).await.is_ok() {
+        return Err(AppError::Fix(
+            "DDEV still has this site, so its files were kept.".into(),
+        ));
+    }
+    check_trashable(&dir, &current_settings(&state))?;
+    let shown = dir.display().to_string();
+    tauri::async_runtime::spawn_blocking(move || trash::delete(&dir))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e.to_string())))?
+        .map_err(|e| AppError::Fix(format!("The folder couldn't be moved to the Trash: {e}")))?;
+    log::info!("{name}: folder moved to the Trash ({shown})");
+    Ok(shown)
 }
 
 /// Open the folder that holds Portside's log files.

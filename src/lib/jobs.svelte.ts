@@ -39,6 +39,21 @@ class JobStore {
     this.jobs = this.jobs.slice(0, 20);
   }
 
+  /** Docker is running again: a job that failed because it wasn't now
+   * says so, and offers to try again where it can be retried. */
+  engineBack(id: number) {
+    const job = this.jobs.find((j) => j.id === id);
+    if (!job || job.status !== "failed") return;
+    const canRetry = !!(job.retry || job.action);
+    job.explanation = {
+      title: "Docker is running now",
+      detail: canRetry
+        ? "Try again to finish."
+        : "You can run it again now.",
+      fix: canRetry ? "retry" : null,
+    };
+  }
+
   /** Drop a finished job, e.g. when it's replaced by a retry. */
   remove(id: number) {
     this.jobs = this.jobs.filter((j) => j.id !== id || j.status === "running");

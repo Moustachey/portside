@@ -6,7 +6,7 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 
 ## What works today
 
-- Create a site in one click: PHP or static HTML, or a starter from a Pack (for example Laravel or WordPress).
+- Create a site in one click: PHP or static HTML, a custom setup, or a starter from a Pack (for example Drupal, Laravel or WordPress).
 - Add a folder you already have as a site.
 - Friendly first-run setup that checks and sets up what you need, with every step skippable.
 - Lists your existing DDEV projects with live status.

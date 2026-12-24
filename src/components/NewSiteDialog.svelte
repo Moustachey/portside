@@ -3,6 +3,7 @@
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { api, errorMessage, type ImportSource, type Kit, type SiteLogin, type SiteTemplate, type StarterInfo } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
+  import { fixer } from "../lib/fixes.svelte";
 
   let {
     onClose,
@@ -48,15 +49,48 @@
   let busy = $state(false);
 
   type KindOption = { id: SiteTemplate; label: string; hint: string; starter?: StarterInfo };
-  // Basic kinds are built in. Everything else comes from Packs.
-  const kinds = $derived<KindOption[]>([
+  // Basic kinds are built in. Starters, Kits and other apps come from Packs
+  // and the person's own Kits. Grouped so the list stays easy to scan.
+  const fresh = $derived<KindOption[]>([
+    ...starters.filter((st) => st.available).map((st) => ({ id: st.key, label: st.label, hint: st.description, starter: st })),
     { id: "php", label: "PHP", hint: "An empty PHP site with a starter page." },
     { id: "static", label: "Static HTML", hint: "Plain HTML, CSS and JavaScript files." },
-    { id: "backup", label: "From a backup", hint: "Your site's files (.zip, .tar.gz) and its database, if you have one." },
-    ...starters.map((st) => ({ id: st.key, label: st.label, hint: st.description, starter: st })),
-    ...kits.map((k) => ({ id: `kit:${k.id}`, label: `Kit: ${k.name}`, hint: k.description || `Saved from ${k.fromSite}.` })),
-    ...sources.map((src) => ({ id: `from:${src.id}`, label: `From ${src.label}`, hint: src.hint })),
+    { id: "custom", label: "Custom setup", hint: "Pick the project type, PHP, database and web server yourself." },
   ]);
+  const existing = $derived<KindOption[]>([
+    { id: "backup", label: "From a backup", hint: "Your site's files (.zip, .tar.gz) and its database, if you have one." },
+    ...sources.map((src) => ({ id: `from:${src.id}`, label: `From ${src.label}`, hint: src.hint })),
+    ...kits.map((k) => ({ id: `kit:${k.id}`, label: `Kit: ${k.name}`, hint: k.description || `Saved from ${k.fromSite}.` })),
+  ]);
+  const more = $derived<KindOption[]>(
+    starters.filter((st) => !st.available).map((st) => ({ id: st.key, label: st.label, hint: st.description, starter: st })),
+  );
+  const kinds = $derived<KindOption[]>([...fresh, ...existing, ...more]);
+
+  // Custom setup: DDEV's own project types and settings.
+  const customTypes: [string, string][] = [
+    ["php", "PHP"],
+    ["backdrop", "Backdrop"],
+    ["cakephp", "CakePHP"],
+    ["craftcms", "Craft CMS"],
+    ["drupal11", "Drupal 11"],
+    ["drupal10", "Drupal 10"],
+    ["generic", "Generic (Node.js, Python or anything else)"],
+    ["laravel", "Laravel"],
+    ["magento2", "Magento 2"],
+    ["shopware6", "Shopware 6"],
+    ["silverstripe", "Silverstripe"],
+    ["symfony", "Symfony"],
+    ["typo3", "TYPO3"],
+    ["wordpress", "WordPress"],
+  ];
+  let customSetup = $state({ type: "php", php: "8.3", database: "mariadb:10.11", webserver: "nginx-fpm", docroot: "" });
+  const dbLabel = (v: string) => {
+    const [t, ver] = v.split(":");
+    return `${t === "mysql" ? "MySQL" : t === "mariadb" ? "MariaDB" : "PostgreSQL"} ${ver}`;
+  };
+  // Docker must answer before a site can be made.
+  let needsEngine = $state(false);
   const source = $derived(kind.startsWith("from:") ? sources.find((src) => `from:${src.id}` === kind) : undefined);
   const sourceSite = $derived(source?.sites.find((x) => x.folder === fromSite));
 
@@ -152,6 +186,14 @@
     }
     busy = true;
     error = null;
+    needsEngine = false;
+    const engine = await api.engineStatus().catch(() => null);
+    if (engine && !engine.running) {
+      error = "Docker isn't running, and your sites run inside it. Start it, then create the site.";
+      needsEngine = true;
+      busy = false;
+      return;
+    }
     if (kind.startsWith("kit:")) {
       try {
         const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
@@ -201,7 +243,7 @@
     }
     try {
       const siteDomain = cleanDomain === "ddev.site" ? null : cleanDomain;
-      const options: Record<string, string> = {};
+      const options: Record<string, string> = kind === "custom" ? { ...customSetup } : {};
       for (const o of starter?.options ?? []) options[o.id] = chosen[o.id] ?? o.default;
       const admin = starter?.login && ownLogin ? { user: adminUser.trim(), email: adminEmail.trim(), password: adminPassword } : null;
       const created = await api.createSite(finalName, kind, parent || null, siteDomain, options, admin);
@@ -259,11 +301,67 @@
     </div>
 
     <fieldset>
-      <legend>Type</legend>
-      {#each kinds as k (k.id)}
-        {@render kindOption(k)}
-      {/each}
+      <legend>Start a new site</legend>
+      <div class="kinds">
+        {#each fresh as k (k.id)}{@render kindOption(k)}{/each}
+      </div>
     </fieldset>
+    <fieldset>
+      <legend>Bring an existing site</legend>
+      <div class="kinds">
+        {#each existing as k (k.id)}{@render kindOption(k)}{/each}
+      </div>
+    </fieldset>
+    {#if more.length}
+      <details class="more">
+        <summary>More starters from Packs ({more.map((k) => k.label).join(", ")})</summary>
+        <div class="kinds">
+          {#each more as k (k.id)}{@render kindOption(k)}{/each}
+        </div>
+      </details>
+    {/if}
+
+    {#if kind === "custom"}
+      <div class="custom">
+        <label class="field">
+          <span>Project type</span>
+          <select bind:value={customSetup.type}>
+            {#each customTypes as [v, l] (v)}<option value={v}>{l}</option>{/each}
+          </select>
+        </label>
+        <label class="field">
+          <span>PHP version</span>
+          <select bind:value={customSetup.php}>
+            {#each ["8.4", "8.3", "8.2", "8.1", "8.5"] as v (v)}<option value={v}>{v}</option>{/each}
+          </select>
+        </label>
+        <label class="field">
+          <span>Database</span>
+          <select bind:value={customSetup.database}>
+            {#each ["mariadb:10.11", "mariadb:11.4", "mariadb:11.8", "mysql:8.0", "mysql:8.4", "postgres:16", "postgres:17"] as v (v)}
+              <option value={v}>{dbLabel(v)}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="field">
+          <span>Web server</span>
+          <select bind:value={customSetup.webserver}>
+            <option value="nginx-fpm">nginx</option>
+            <option value="apache-fpm">Apache</option>
+            <option value="generic">Generic (your own server, such as Node.js)</option>
+          </select>
+        </label>
+        <label class="field wide">
+          <span>Web folder</span>
+          <select bind:value={customSetup.docroot}>
+            {#each ["", "public", "web", "docroot", "public_html", "pub", "html"] as v (v)}
+              <option value={v}>{v === "" ? "The site folder itself" : v}</option>
+            {/each}
+          </select>
+          <span class="hint muted">The folder your web server serves. You add your own code; DDEV sets everything else up.</span>
+        </label>
+      </div>
+    {/if}
 
     <div class="field">
       <label for="site-place">Put it in</label>
@@ -356,7 +454,16 @@
       >
     </label>
 
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if error}
+      <p class="error" role="alert">
+        {error}
+        {#if needsEngine}
+          <button type="button" class="btn" disabled={fixer.engineStarting} onclick={() => fixer.startEngine()}>
+            {fixer.engineStarting ? "Starting Docker…" : "Start Docker"}
+          </button>
+        {/if}
+      </p>
+    {/if}
 
     <div class="buttons">
       <button type="button" class="btn" onclick={() => dialog.close()}>Cancel</button>
@@ -385,7 +492,9 @@
 
 <style>
   dialog {
-    width: min(520px, calc(100vw - 48px));
+    width: min(640px, calc(100vw - 48px));
+    max-height: calc(100vh - 48px);
+    overflow: auto;
     border: 1px solid var(--ps-border);
     border-radius: var(--ps-radius);
     background: var(--ps-surface);
@@ -459,6 +568,29 @@
   }
   legend {
     margin-bottom: var(--ps-space-1);
+  }
+  .kinds {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ps-space-2);
+  }
+  .more summary {
+    cursor: pointer;
+    font-size: var(--ps-font-size-sm);
+    color: var(--ps-text-muted);
+    margin-bottom: var(--ps-space-2);
+  }
+  .custom {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 var(--ps-space-3);
+    padding: var(--ps-space-3);
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    margin-bottom: var(--ps-space-3);
+  }
+  .custom .wide {
+    grid-column: 1 / -1;
   }
   .kind {
     display: flex;

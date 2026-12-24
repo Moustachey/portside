@@ -38,6 +38,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 tauri-plugin-log = "2"
 portable-pty = "0.9"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+trash = "5"
 
 # Admin logins go in the system keychain (macOS Keychain, Windows Credential
 # Manager). Linux keeps them in a file only this user can read.

@@ -232,6 +232,7 @@ pub fn run() {
             commands::start_logs,
             commands::stop_logs,
             commands::remove_site,
+            commands::trash_removed_site,
             commands::open_logs_folder,
             commands::cancel_job,
             commands::scan_folder,

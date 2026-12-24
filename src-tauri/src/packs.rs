@@ -21,6 +21,7 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
 
 /// Packs compiled into the app, from the repo's `packs/` folder.
 const BUILT_IN: &[(&str, &str)] = &[
+    ("drupal", include_str!("../../packs/drupal/pack.json")),
     ("hello", include_str!("../../packs/hello/pack.json")),
     ("laravel", include_str!("../../packs/laravel/pack.json")),
     ("wordpress", include_str!("../../packs/wordpress/pack.json")),
@@ -446,6 +447,83 @@ pub struct StarterOption {
     pub hint: String,
     pub choices: Vec<String>,
     pub default: String,
+}
+
+/// DDEV project types offered for a custom setup (DDEV's own names).
+pub const CUSTOM_TYPES: &[&str] = &[
+    "php",
+    "backdrop",
+    "cakephp",
+    "craftcms",
+    "drupal11",
+    "drupal10",
+    "generic",
+    "laravel",
+    "magento2",
+    "shopware6",
+    "silverstripe",
+    "symfony",
+    "typo3",
+    "wordpress",
+];
+pub const CUSTOM_PHP: &[&str] = &["8.4", "8.3", "8.2", "8.1", "8.5"];
+pub const CUSTOM_DATABASES: &[&str] = &[
+    "mariadb:10.11",
+    "mariadb:11.4",
+    "mariadb:11.8",
+    "mysql:8.0",
+    "mysql:8.4",
+    "postgres:16",
+    "postgres:17",
+];
+pub const CUSTOM_WEBSERVERS: &[&str] = &["nginx-fpm", "apache-fpm", "generic"];
+pub const CUSTOM_DOCROOTS: &[&str] =
+    &["", "public", "web", "docroot", "public_html", "pub", "html"];
+
+/// The built-in "custom setup": an empty site configured the way the
+/// person chose (project type, PHP, database, web server, web folder),
+/// for adding their own code. Uses the same checked options as starters.
+pub fn custom_starter() -> StarterDef {
+    let opt = |id: &str, label: &str, choices: &[&str], default: &str| StarterOption {
+        id: id.into(),
+        label: label.into(),
+        hint: String::new(),
+        choices: choices.iter().map(|c| c.to_string()).collect(),
+        default: default.into(),
+    };
+    let step = |args: &[&str], done: Option<&str>| StepDef {
+        args: args.iter().map(|a| a.to_string()).collect(),
+        done_when: done.map(String::from),
+    };
+    StarterDef {
+        id: "custom".into(),
+        label: "Custom setup".into(),
+        description: "Choose the project type, PHP, database, web server and web folder yourself."
+            .into(),
+        login: false,
+        options: vec![
+            opt("type", "Project type", CUSTOM_TYPES, "php"),
+            opt("php", "PHP version", CUSTOM_PHP, "8.3"),
+            opt("database", "Database", CUSTOM_DATABASES, "mariadb:10.11"),
+            opt("webserver", "Web server", CUSTOM_WEBSERVERS, "nginx-fpm"),
+            opt("docroot", "Web folder", CUSTOM_DOCROOTS, ""),
+        ],
+        steps: vec![
+            step(
+                &[
+                    "config",
+                    "--project-name={name}",
+                    "--project-type={option:type}",
+                    "--php-version={option:php}",
+                    "--database={option:database}",
+                    "--webserver-type={option:webserver}",
+                    "--docroot={option:docroot}",
+                ],
+                Some(".ddev/config.yaml"),
+            ),
+            step(&["start", "-y"], None),
+        ],
+    }
 }
 
 /// A setting a Pack can change on an existing site of its type, such as
@@ -1275,6 +1353,19 @@ mod tests {
         assert_eq!(debug.current("1\n"), "on");
         assert_eq!(debug.current(""), "off");
         assert!(debug.apply_for("on").contains(&"true".to_string()));
+    }
+
+    #[test]
+    fn custom_setup_is_checked() {
+        let st = custom_starter();
+        let mut chosen = std::collections::BTreeMap::new();
+        chosen.insert("type".to_string(), "laravel".to_string());
+        chosen.insert("docroot".to_string(), "public".to_string());
+        let v = crate::sites::starter_values(&st, &chosen, "a@b.test").unwrap();
+        assert_eq!(v["option:type"], "laravel");
+        assert_eq!(v["option:database"], "mariadb:10.11");
+        chosen.insert("type".to_string(), "php; rm -rf /".to_string());
+        assert!(crate::sites::starter_values(&st, &chosen, "a@b.test").is_err());
     }
 
     #[test]

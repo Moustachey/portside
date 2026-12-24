@@ -77,7 +77,7 @@ class Fixer {
   async run(fix: FixId, job?: Job) {
     if (fix === "open-health") return this.openHealth();
     if (fix === "retry") return job && this.retry(job);
-    if (fix === "start-engine") return this.startEngine();
+    if (fix === "start-engine") return this.startEngine(job);
     if (fix === "install-ddev") return this.installDdev();
     if (fix === "install-built-in-engine") return this.installEngine();
     try {
@@ -103,8 +103,9 @@ class Fixer {
     }
   }
 
-  /** Start the Docker app, then wait until it answers. */
-  async startEngine() {
+  /** Start the Docker app, then wait until it answers. A failed job that
+   * asked for it is updated: it can be tried again now. */
+  async startEngine(job?: Job) {
     if (this.engineStarting) return;
     this.engineStarting = true;
     try {
@@ -114,6 +115,7 @@ class Fixer {
         await new Promise((r) => setTimeout(r, ENGINE_POLL_MS));
         if ((await api.engineStatus()).running) {
           this.notify("Docker is running.");
+          if (job) jobs.engineBack(job.id);
           return;
         }
       }

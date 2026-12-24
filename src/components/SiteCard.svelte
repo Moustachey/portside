@@ -351,32 +351,38 @@
       >
       {#if menuOpen}
         <div class="menu card" role="menu" tabindex="-1" bind:this={menu} onkeydown={menuKeys}>
-          <button role="menuitem" onclick={() => choose(() => (showLogs = true))} disabled={!running}>
-            Logs…
-          </button>
-          <button role="menuitem" onclick={() => choose(openEditor)}>Open in editor</button>
-          <button role="menuitem" onclick={() => choose(() => (showSnapshots = true))}>Snapshots…</button>
-          <button role="menuitem" onclick={() => choose(() => (showDatabase = true))}>Database…</button>
-          <button role="menuitem" onclick={() => choose(() => (showSettings = true))} disabled={busy}>Site settings…</button>
-          <button role="menuitem" onclick={() => choose(() => (showAddons = true))}>Add-ons…</button>
-          {#if packTools}
-            <button role="menuitem" onclick={() => choose(() => (showTools = true))}>Tools…</button>
-          {/if}
-          <button role="menuitem" onclick={() => choose(() => (showGit = true))}>Git…</button>
-          <button role="menuitem" onclick={() => choose(() => (showEnvironments = true))}>Environments…</button>
-          <button role="menuitem" onclick={() => choose(() => (showShare = true))}>Open on your phone…</button>
-          <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
-          <button role="menuitem" onclick={() => choose(() => (showTerminal = true))} disabled={!running}>Terminal…</button>
-          <button role="menuitem" onclick={() => choose(() => ((noteText = note), (editingNote = true)))}>{note ? "Edit note" : "Add a note"}</button>
-          <button role="menuitem" onclick={() => choose(backup)} disabled={busy}>Back up to a folder…</button>
-          <button role="menuitem" onclick={() => choose(() => (showDuplicate = true))} disabled={busy}>Copy site…</button>
-          <button role="menuitem" onclick={() => choose(() => (showKit = true))} disabled={busy}>Save as Kit…</button>
-          <button role="menuitem" onclick={() => choose(() => (showRename = true))} disabled={busy}>
-            Rename…
-          </button>
-          <button role="menuitem" class="danger" onclick={() => choose(() => (showRemove = true))} disabled={busy}>
-            Remove site…
-          </button>
+          <div class="group" role="group" aria-labelledby="{project.name}-m-look">
+            <p class="group-title" id="{project.name}-m-look">Look inside</p>
+            <button role="menuitem" onclick={() => choose(openEditor)}>Open in editor</button>
+            <button role="menuitem" onclick={() => choose(() => (showDatabase = true))}>Database…</button>
+            <button role="menuitem" onclick={() => choose(() => (showLogs = true))} disabled={!running}>Logs…</button>
+            <button role="menuitem" onclick={() => choose(() => (showTerminal = true))} disabled={!running}>Terminal…</button>
+            <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
+          </div>
+          <div class="group" role="group" aria-labelledby="{project.name}-m-set">
+            <p class="group-title" id="{project.name}-m-set">Set up</p>
+            <button role="menuitem" onclick={() => choose(() => (showSettings = true))} disabled={busy}>Site settings…</button>
+            <button role="menuitem" onclick={() => choose(() => (showAddons = true))}>Add-ons…</button>
+            {#if packTools}
+              <button role="menuitem" onclick={() => choose(() => (showTools = true))}>Tools…</button>
+            {/if}
+            <button role="menuitem" onclick={() => choose(() => (showGit = true))}>Git…</button>
+            <button role="menuitem" onclick={() => choose(() => (showEnvironments = true))}>Environments…</button>
+          </div>
+          <div class="group" role="group" aria-labelledby="{project.name}-m-save">
+            <p class="group-title" id="{project.name}-m-save">Save and share</p>
+            <button role="menuitem" onclick={() => choose(() => (showSnapshots = true))}>Snapshots…</button>
+            <button role="menuitem" onclick={() => choose(backup)} disabled={busy}>Back up to a folder…</button>
+            <button role="menuitem" onclick={() => choose(() => (showDuplicate = true))} disabled={busy}>Copy site…</button>
+            <button role="menuitem" onclick={() => choose(() => (showKit = true))} disabled={busy}>Save as Kit…</button>
+            <button role="menuitem" onclick={() => choose(() => (showShare = true))}>Open on your phone…</button>
+          </div>
+          <div class="group" role="group" aria-labelledby="{project.name}-m-site">
+            <p class="group-title" id="{project.name}-m-site">This site</p>
+            <button role="menuitem" onclick={() => choose(() => ((noteText = note), (editingNote = true)))}>{note ? "Edit note" : "Add a note"}</button>
+            <button role="menuitem" onclick={() => choose(() => (showRename = true))} disabled={busy}>Rename…</button>
+            <button role="menuitem" class="danger" onclick={() => choose(() => (showRemove = true))} disabled={busy}>Remove site…</button>
+          </div>
         </div>
       {/if}
     </div>
@@ -456,11 +462,25 @@
     right: 0;
     top: calc(100% + 4px);
     z-index: 10;
-    min-width: 170px;
-    padding: 4px;
+    width: 400px;
+    max-width: calc(100vw - 32px);
+    padding: 6px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 8px;
+    box-shadow: var(--ps-shadow);
+  }
+  .group {
     display: flex;
     flex-direction: column;
-    box-shadow: var(--ps-shadow);
+  }
+  .group-title {
+    margin: 4px 10px 2px;
+    font-size: var(--ps-font-size-sm);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ps-text-muted);
   }
   .menu button {
     text-align: left;

@@ -570,7 +570,10 @@ export const api = {
   listSubfolders: (parent: string) => invoke<string[]>("list_subfolders", { parent }),
   startLogs: (name: string, service: LogService) => invoke<number>("start_logs", { name, service }),
   stopLogs: (streamId: number) => invoke<void>("stop_logs", { streamId }),
-  removeSite: (name: string, keepBackup: boolean) => invoke<JobStarted>("remove_site", { name, keepBackup }),
+  removeSite: (name: string, keepBackup: boolean, deleteFiles = false) =>
+    invoke<JobStarted>("remove_site", { name, keepBackup, deleteFiles }),
+  /** After a removal with deleteFiles, move the site's folder to the Trash. */
+  trashRemovedSite: (name: string) => invoke<string>("trash_removed_site", { name }),
   renameSite: (name: string, newName: string, folder: string, snapshot?: string) =>
     invoke<JobStarted & { snapshot: string }>("rename_site", {
       name,

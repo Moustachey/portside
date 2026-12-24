@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "wordpress",
   "name": "WordPress Pack",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Adds a one-click WordPress starter (downloaded and installed, with an admin login Portside remembers) and an Admin button that logs you in with one click.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/wordpress",
@@ -26,7 +26,7 @@
         {
           "id": "version",
           "label": "WordPress version",
-          "hint": "Latest is recommended. Pick an older one to match a live site.",
+          "hint": "Latest installs the newest WordPress now. It doesn't jump to new major versions by itself: WordPress applies its own minor and security releases, as on any site, and you update the rest when you choose (Tools, Quick actions, Update everything). Pick an older version to match a live site.",
           "choices": [
             "latest",
             "7.1",
