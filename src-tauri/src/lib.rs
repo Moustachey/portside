@@ -170,6 +170,8 @@ pub fn run() {
             commands::run_doctor,
             commands::sites_folder,
             commands::create_site,
+            commands::unfinished_setups,
+            commands::finish_setup,
             commands::add_existing_site,
             commands::site_login,
             commands::site_password,

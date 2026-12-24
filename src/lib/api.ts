@@ -623,6 +623,8 @@ export const api = {
     invoke<JobStarted>("environment_sync", { name, environment, what, push, confirm }),
   openDbWeb: (name: string, tool: "adminer" | "phpmyadmin") => invoke<JobStarted>("open_db_web", { name, tool }),
   scratchSites: () => invoke<Record<string, number>>("scratch_sites"),
+  unfinishedSetups: () => invoke<string[]>("unfinished_setups"),
+  finishSetup: (name: string) => invoke<JobStarted>("finish_setup", { name }),
   markScratch: (name: string, days: number) => invoke<void>("mark_scratch", { name, days }),
   keepSite: (name: string) => invoke<void>("keep_site", { name }),
   serversList: (name: string) => invoke<Server[]>("servers_list", { name }),

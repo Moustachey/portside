@@ -286,6 +286,18 @@ pub fn spawn_steps(
     steps: Vec<Step>,
     command: String,
 ) -> AppResult<JobStarted> {
+    spawn_steps_then(app, ddev, steps, command, || {})
+}
+
+/// Like `spawn_steps`, then runs `on_success` once every step has worked
+/// (before the job is reported as finished).
+pub fn spawn_steps_then(
+    app: &AppHandle,
+    ddev: PathBuf,
+    steps: Vec<Step>,
+    command: String,
+    on_success: impl FnOnce() + Send + 'static,
+) -> AppResult<JobStarted> {
     let job_id = NEXT_JOB.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     log::info!("job {job_id} started: {command}");
     let app = app.clone();
@@ -317,6 +329,7 @@ pub fn spawn_steps(
         let (success, code) = if cancelled { (false, None) } else { result };
         if success {
             log::info!("job {job_id} finished");
+            on_success();
         } else {
             log::warn!("job {job_id} failed with exit code {code:?}");
         }

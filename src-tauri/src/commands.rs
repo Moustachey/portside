@@ -2060,11 +2060,85 @@ pub async fn create_site(
         steps = sites::with_domain(steps, d, &dir);
     }
     let preview = sites::preview(&steps, login.as_ref().map(|l| l.password.as_str()));
-    let job = ddev::spawn_steps(&app, bin, steps, preview)?;
+    let data = app.path().app_data_dir()?;
+    let setups = sites::UnfinishedSetups::new(&data);
+    setups.add(
+        &name,
+        sites::Unfinished {
+            template,
+            folder: dir.display().to_string(),
+            domain,
+            options,
+            user,
+            email,
+        },
+    )?;
+    let done_name = name.clone();
+    let job = ddev::spawn_steps_then(&app, bin, steps, preview, move || {
+        sites::UnfinishedSetups::new(&data).finish(&done_name)
+    })?;
     Ok(SiteCreated {
         job,
         folder: dir.display().to_string(),
         login,
+    })
+}
+
+/// Sites whose setup stopped part way, by name.
+#[tauri::command]
+pub fn unfinished_setups(app: AppHandle) -> AppResult<Vec<String>> {
+    let data = app.path().app_data_dir()?;
+    Ok(sites::UnfinishedSetups::new(&data)
+        .all()
+        .into_keys()
+        .collect())
+}
+
+/// Finish a setup that stopped part way. Steps that already worked are
+/// skipped (each checks for what it makes), the rest run again with the
+/// same choices and saved login.
+#[tauri::command]
+pub async fn finish_setup(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<JobStarted> {
+    let data = app.path().app_data_dir()?;
+    let Some(setup) = sites::UnfinishedSetups::new(&data).get(&name) else {
+        return Err(AppError::InvalidSettings(format!(
+            "\"{name}\" has nothing left to set up."
+        )));
+    };
+    let dir = PathBuf::from(&setup.folder);
+    if !dir.join(".ddev").is_dir() {
+        return Err(AppError::InvalidSettings(format!(
+            "The folder for \"{name}\" has moved or been deleted, so its setup can't be finished. Remove the site and make it again."
+        )));
+    }
+    let settings = current_settings(&state);
+    let tpl = resolve_template(&app, &settings, &setup.template)?;
+    let extra = starter_extra(&tpl, &setup.options, &setup.email)?;
+    let login = match &tpl {
+        Template::Starter(st) if st.login => Some(
+            Logins::new(&data)
+                .get(&name)
+                .ok_or_else(|| {
+                    AppError::InvalidSettings(format!(
+                        "The admin login for \"{name}\" is missing, so its setup can't be finished. Remove the site and make it again."
+                    ))
+                })?,
+        ),
+        _ => None,
+    };
+    let bin = ddev_binary(&state)?;
+    let mut steps = plan_for(&tpl, &name, &dir, login.as_ref(), &extra);
+    if let Some(d) = &setup.domain {
+        steps = sites::with_domain(steps, d, &dir);
+    }
+    let preview = sites::preview(&steps, login.as_ref().map(|l| l.password.as_str()));
+    let done_name = name.clone();
+    ddev::spawn_steps_then(&app, bin, steps, preview, move || {
+        sites::UnfinishedSetups::new(&data).finish(&done_name)
     })
 }
 
@@ -2357,6 +2431,7 @@ pub async fn remove_site(
             pending.insert(name.clone(), dir);
         }
     }
+    sites::UnfinishedSetups::new(&app.path().app_data_dir()?).finish(&name);
     ddev::spawn_job(
         &app,
         bin,

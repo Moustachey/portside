@@ -82,6 +82,7 @@
   let notes = $state<Record<string, string>>({});
   let branches = $state<Record<string, string>>({});
   let scratch = $state<Record<string, number>>({});
+  let unfinished = $state<string[]>([]);
   let bulk = $state(false);
   async function loadExtras() {
     const folders = Object.fromEntries(projects.map((p) => [p.name, p.approot]));
@@ -90,6 +91,7 @@
       notes = x.notes;
       branches = x.branches;
       scratch = await api.scratchSites().catch(() => ({}));
+      unfinished = await api.unfinishedSetups().catch(() => []);
     } catch {
       // Optional extras: the list works without them.
     }
@@ -251,6 +253,7 @@
             branch={branches[project.name]}
             onNoteChanged={loadExtras}
             scratchUntil={scratch[project.name]}
+          unfinished={unfinished.includes(project.name)}
             pinned={pinned.includes(project.name)}
             httpStatus={statuses[project.primary_url || project.httpsurl || project.httpurl]}
             onTogglePin={() => onTogglePin?.(project.name)}
@@ -280,6 +283,7 @@
           branch={branches[project.name]}
           onNoteChanged={loadExtras}
           scratchUntil={scratch[project.name]}
+          unfinished={unfinished.includes(project.name)}
           pinned={pinned.includes(project.name)}
           httpStatus={statuses[project.primary_url || project.httpsurl || project.httpurl]}
           onTogglePin={() => onTogglePin?.(project.name)}

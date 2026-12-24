@@ -920,6 +920,69 @@ pub fn valid_rename_snapshot(name: &str, old: &str) -> bool {
 
 /// Sites Portside created itself (so it may delete them), kept in its own
 /// data folder. Sites added from disk are never in here.
+/// What a new site was made from, kept until every setup step has worked,
+/// so a setup that stopped part way (Docker stopped, no network, the app
+/// closed) can be finished later. Never holds a password: that stays in
+/// `Logins`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unfinished {
+    pub template: String,
+    pub folder: String,
+    #[serde(default)]
+    pub domain: Option<String>,
+    #[serde(default)]
+    pub options: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub email: String,
+}
+
+pub struct UnfinishedSetups {
+    path: PathBuf,
+}
+
+impl UnfinishedSetups {
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            path: data_dir.join("unfinished-setups.json"),
+        }
+    }
+
+    pub fn all(&self) -> std::collections::BTreeMap<String, Unfinished> {
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn get(&self, name: &str) -> Option<Unfinished> {
+        self.all().remove(name)
+    }
+
+    fn save(&self, all: &std::collections::BTreeMap<String, Unfinished>) -> AppResult<()> {
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&self.path, serde_json::to_string_pretty(all)?)?;
+        Ok(())
+    }
+
+    pub fn add(&self, name: &str, setup: Unfinished) -> AppResult<()> {
+        let mut all = self.all();
+        all.insert(name.to_string(), setup);
+        self.save(&all)
+    }
+
+    pub fn finish(&self, name: &str) {
+        let mut all = self.all();
+        if all.remove(name).is_some() {
+            let _ = self.save(&all);
+        }
+    }
+}
+
 pub struct CreatedSites {
     path: PathBuf,
 }
@@ -1236,6 +1299,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn unfinished_setups_are_kept_until_finished() {
+        let d = tmp("unfinished");
+        let store = UnfinishedSetups::new(&d);
+        store
+            .add(
+                "blog",
+                Unfinished {
+                    template: "wordpress:wordpress".into(),
+                    folder: "/s/blog".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(store.get("blog").unwrap().folder, "/s/blog");
+        let text = std::fs::read_to_string(d.join("unfinished-setups.json")).unwrap();
+        assert!(!text.contains("password"));
+        store.finish("blog");
+        assert!(store.get("blog").is_none());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

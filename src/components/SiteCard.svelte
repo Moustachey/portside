@@ -38,6 +38,7 @@
     onTogglePin,
     httpStatus = undefined,
     scratchUntil = undefined,
+    unfinished = false,
   }: {
     project: Project;
     onError: (msg: string) => void;
@@ -55,7 +56,23 @@
     httpStatus?: number;
     /** When a scratch site is deleted (seconds since 1970). */
     scratchUntil?: number;
+    /** Portside made this site and its setup stopped part way. */
+    unfinished?: boolean;
   } = $props();
+  async function finishSetup() {
+    try {
+      const started = await api.finishSetup(project.name);
+      jobs.add(started, `Finishing setup of ${project.name}`, { project: project.name });
+      const stop = jobs.whenFinished((job) => {
+        if (job.id !== started.jobId) return;
+        stop();
+        onNoteChanged?.();
+        onRefresh?.();
+      });
+    } catch (e) {
+      onError(String(e));
+    }
+  }
   const scratchDays = $derived(scratchUntil ? Math.max(0, Math.ceil((scratchUntil * 1000 - Date.now()) / 86_400_000)) : null);
   async function keepSite() {
     try {
@@ -287,6 +304,12 @@
       {projectTypeLabel(project.type)}{#if branch !== undefined}<span class="branch mono" title="Git branch">{branch || "detached"}</span>{/if}
     </span>
   </header>
+  {#if unfinished && !busy}
+    <p class="unfinished" role="status">
+      <span>Setup didn't finish, so the site may show an error page. Portside can pick up where it stopped.</span>
+      <button class="btn btn-primary" onclick={finishSetup}>Finish setup</button>
+    </p>
+  {/if}
   {#if scratchDays !== null}
     <p class="scratch">
       <span>Scratch site: {scratchDays === 0 ? "deleted within the hour" : `deleted with its files in ${scratchDays} ${scratchDays === 1 ? "day" : "days"}`}</span>
@@ -551,6 +574,17 @@
   }
   footer {
     margin-top: var(--ps-space-1);
+  }
+  .unfinished {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ps-space-2);
+    margin: 0;
+    padding: var(--ps-space-2);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-warning-bg);
+    font-size: var(--ps-font-size-sm);
   }
   .scratch {
     display: flex;
