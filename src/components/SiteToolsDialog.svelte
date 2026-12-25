@@ -4,6 +4,7 @@
   import {
     api,
     errorMessage,
+    type CustomAction,
     type LibraryItem,
     type LicenceKey,
     type Project,
@@ -18,8 +19,19 @@
     project,
     view,
     canLogin = false,
+    custom = [],
     onClose,
-  }: { project: Project; view: SiteToolsView; canLogin?: boolean; onClose: () => void } = $props();
+  }: { project: Project; view: SiteToolsView; canLogin?: boolean; custom?: CustomAction[]; onClose: () => void } = $props();
+  const hasQuick = $derived(view.actions.length > 0 || custom.length > 0);
+
+  async function runCustom(a: CustomAction) {
+    error = null;
+    try {
+      jobs.add(await api.runCustomAction(project.name, a.id), `${a.label} on ${project.name}`, { project: project.name });
+    } catch (e) {
+      error = errorMessage(e);
+    }
+  }
   const tools = $derived(view.tools);
   const forms = $derived(view.forms);
   let library = $state<LibraryItem[]>([]);
@@ -225,7 +237,7 @@
 
   onMount(() => {
     dialog.showModal();
-    pick(view.actions.length ? "quick" : (tools[0]?.id ?? forms[0]?.id ?? (view.installs.length ? "library" : "")));
+    pick(view.actions.length || custom.length ? "quick" : (tools[0]?.id ?? forms[0]?.id ?? (view.installs.length ? "library" : "")));
     if (view.installs.length) api.libraryList().then((l) => (library = l)).catch(() => {});
     if (view.licences.length) loadLicences();
     // Refresh the list once a change from here has finished.
@@ -241,7 +253,7 @@
 <dialog bind:this={dialog} onclose={onClose} aria-labelledby="tools-title">
   <h2 id="tools-title">Tools <span class="muted">{project.name}</span></h2>
   <div class="tabs" role="tablist">
-    {#if view.actions.length}
+    {#if hasQuick}
       <button role="tab" aria-selected={tab === "quick"} class={{ on: tab === "quick" }} onclick={() => pick("quick")}>Quick actions</button>
     {/if}
     {#each tools as t (t.id)}
@@ -270,7 +282,17 @@
           <button class="btn" disabled={busy} onclick={() => quick(a)}>Run</button>
         </li>
       {/each}
+      {#each custom as a (a.id)}
+        <li>
+          <div>
+            <strong>{a.label}</strong>
+            <span class="muted small mono">ddev exec {a.command}</span>
+          </div>
+          <button class="btn" disabled={busy} onclick={() => runCustom(a)}>Run</button>
+        </li>
+      {/each}
     </ul>
+    {#if custom.length}<p class="muted small">Your own actions come from Settings, Your own actions.</p>{/if}
   {:else if tab === "licences"}
     <p class="muted small">
       Save a licence key once (kept in your system's keychain where there is one), then add it to any site. Keys are never

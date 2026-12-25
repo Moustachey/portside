@@ -37,6 +37,9 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Sync settings, site notes and server details between your computers through your own cloud folder, end-to-end encrypted with your passphrase (logins and licence keys never sync).
 - Suggested `.gitignore` lines for each site, from the core and from Packs.
 - An optional Docker page: every container and volume, which site each belongs to, and safe actions (nothing is removed without asking).
+- Compare a site with its server (PHP, database, web server, extensions) and match it in one click; time the same pages here and live.
+- Before an upload, see which files changed on the server since your copy.
+- A site passport (a one-page handover document) and your own action buttons.
 - Automatic updates from GitHub Releases.
 
 Portside can install or repair DDEV for you (no password or terminal). On Windows it can also run Docker for you in its own small Linux system, and on macOS (experimental) in its own small virtual machine, so no Docker app is needed. For now a Docker provider needs to be installed already; first-run setup will handle that too.

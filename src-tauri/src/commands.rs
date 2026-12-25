@@ -4073,7 +4073,273 @@ pub async fn server_plan(
         srv.rsync(true, &skip)
     };
     let out = run_in_site(&bin, &dir, &["exec".to_string(), cmd], 300).await?;
-    Ok(crate::scratch::parse_itemize(&out))
+    let mut plan = crate::scratch::parse_itemize(&out);
+    if !down {
+        // Drift check: what changed on the server since this site's copy.
+        if let Ok(newer) = run_in_site(
+            &bin,
+            &dir,
+            &["exec".to_string(), srv.rsync_newer_on_server(&skip)],
+            300,
+        )
+        .await
+        {
+            plan.newer_on_server = crate::scratch::parse_itemize(&newer)
+                .items
+                .into_iter()
+                .filter(|(kind, _)| kind == "changed")
+                .map(|(_, path)| path)
+                .take(200)
+                .collect();
+        }
+    }
+    Ok(plan)
+}
+
+/// Compare the site with a server: PHP, database, web server and PHP
+/// extensions. Reads the server only.
+#[tauri::command]
+pub async fn server_parity(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    server: String,
+) -> AppResult<crate::parity::Parity> {
+    let srv = find_server(&app, &name, &server)?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    if !project.status.to_lowercase().starts_with("running") {
+        return Err(AppError::Fix("Start the site first.".into()));
+    }
+    let out = run_in_site(
+        &bin,
+        &dir,
+        &["exec".to_string(), srv.ssh(crate::parity::PROBE)],
+        90,
+    )
+    .await
+    .map_err(|_| {
+        AppError::Fix(
+            "Portside couldn't read the server's versions over SSH. Check the server's details, and that your SSH key is loaded (Environments > Use my SSH keys).".into(),
+        )
+    })?;
+    let remote = crate::parity::parse_remote(&out);
+    let local_ext = run_in_site(&bin, &dir, &["exec".to_string(), "php -m".to_string()], 60)
+        .await
+        .map(|o| crate::parity::extensions(&o))
+        .unwrap_or_default();
+    let cfg = current_config(&bin, &name, &dir).await?;
+    let yaml = std::fs::read_to_string(dir.join(".ddev").join("config.yaml")).unwrap_or_default();
+    let db = crate::dbtools::read_database(&yaml);
+    log::info!("{name}: parity check against {server}");
+    Ok(crate::parity::compare(
+        &cfg.php,
+        &db,
+        &cfg.webserver,
+        &local_ext,
+        &remote,
+        crate::dbtools::PHP_VERSIONS,
+        crate::dbtools::DATABASES,
+    ))
+}
+
+/// Time the same pages here and on the live site.
+#[tauri::command]
+pub async fn speed_compare(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    server: String,
+    paths: Vec<String>,
+) -> AppResult<crate::speed::SpeedReport> {
+    let srv = find_server(&app, &name, &server)?;
+    if srv.url.is_empty() {
+        return Err(AppError::InvalidSettings(
+            "Add the live site's address to this server first (Edit).".into(),
+        ));
+    }
+    let paths = crate::speed::clean_paths(&paths)?;
+    let bin = ddev_binary(&state)?;
+    let (project, _) = site_folder(&bin, &name).await?;
+    if !project.status.to_lowercase().starts_with("running") {
+        return Err(AppError::Fix("Start the site first.".into()));
+    }
+    log::info!("{name}: speed check against {}", srv.url);
+    crate::speed::compare(&project.primary_url, &srv.url, &paths).await
+}
+
+/// Drop any user name or token from a Git address before it's written down.
+fn plain_remote(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    match authority.rsplit_once('@') {
+        Some((_, host)) => format!("{scheme}://{host}/{path}"),
+        None => url.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod passport_tests {
+    #[test]
+    fn remote_addresses_lose_tokens() {
+        assert_eq!(
+            super::plain_remote("https://me:ghp_secret@github.com/me/site.git"),
+            "https://github.com/me/site.git"
+        );
+        assert_eq!(
+            super::plain_remote("git@github.com:me/site.git"),
+            "git@github.com:me/site.git"
+        );
+        assert_eq!(
+            super::plain_remote("https://github.com/me/site"),
+            "https://github.com/me/site"
+        );
+    }
+}
+
+/// A one-page handover document for a site: its stack, addresses, servers,
+/// Git and notes. Never passwords, keys or logins.
+#[tauri::command]
+pub async fn site_passport(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+) -> AppResult<String> {
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    let yaml = std::fs::read_to_string(dir.join(".ddev").join("config.yaml")).unwrap_or_default();
+    let cfg = current_config(&bin, &name, &dir).await?;
+    let db = crate::dbtools::read_database(&yaml);
+    let docroot = crate::dbtools::yaml_scalar(&yaml, "docroot");
+    let data = app.path().app_data_dir()?;
+    let mut md = format!(
+        "# {name}\n\nSite passport made by Portside on {}.\n\n",
+        crate::dbtools::date_stamp(crate::dbtools::now_secs())
+    );
+    md.push_str("## Stack\n\n");
+    md.push_str(&format!("- Project type: {}\n", project.project_type));
+    md.push_str(&format!("- PHP: {}\n", cfg.php));
+    md.push_str(&format!(
+        "- Web server: {}\n",
+        if cfg.webserver.starts_with("apache") {
+            "Apache"
+        } else {
+            "nginx"
+        }
+    ));
+    md.push_str(&format!("- Database: {db}\n"));
+    if !cfg.nodejs.is_empty() {
+        md.push_str(&format!("- Node.js: {}\n", cfg.nodejs));
+    }
+    md.push_str(&format!(
+        "- Web folder: {}\n",
+        if docroot.is_empty() {
+            "the site folder itself".to_string()
+        } else {
+            docroot
+        }
+    ));
+    let addons: Vec<String> = std::fs::read_dir(dir.join(".ddev").join("addon-metadata"))
+        .map(|r| {
+            r.flatten()
+                .filter(|e| e.path().is_dir())
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    if !addons.is_empty() {
+        md.push_str(&format!("- DDEV add-ons: {}\n", addons.join(", ")));
+    }
+    md.push_str("\n## Addresses\n\n");
+    md.push_str(&format!("- {}\n", project.primary_url));
+    for h in &cfg.fqdns {
+        md.push_str(&format!("- https://{h}\n"));
+    }
+    let servers = crate::scratch::Servers::new(&data).for_site(&name);
+    if !servers.is_empty() {
+        md.push_str("\n## Servers\n\n");
+        for s in servers {
+            md.push_str(&format!(
+                "- {}: {}@{} (port {}), folder {}\n",
+                s.name, s.user, s.host, s.port, s.path
+            ));
+        }
+    }
+    if let Ok(git) = git_bin() {
+        if let Ok(branch) =
+            crate::git::run(&git, &dir, &["rev-parse", "--abbrev-ref", "HEAD"], 10).await
+        {
+            md.push_str("\n## Git\n\n");
+            md.push_str(&format!("- Branch: {}\n", branch.trim()));
+            if let Ok(url) = crate::git::run(&git, &dir, &["remote", "get-url", "origin"], 10).await
+            {
+                md.push_str(&format!("- Repository: {}\n", plain_remote(url.trim())));
+            }
+        }
+    }
+    if let Some(note) = crate::sites::SiteNotes::new(&data).all().get(&name) {
+        if !note.trim().is_empty() {
+            md.push_str(&format!("\n## Notes\n\n{}\n", note.trim()));
+        }
+    }
+    md.push_str("\n## Run it locally\n\nInstall DDEV (or Portside), then in the site folder: `ddev start`.\n");
+    Ok(md)
+}
+
+#[tauri::command]
+pub async fn save_site_passport(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    path: String,
+) -> AppResult<()> {
+    let md = site_passport(app, state, name).await?;
+    std::fs::write(&path, md)?;
+    Ok(())
+}
+
+/// The person's own buttons: commands run inside a site's web container.
+#[tauri::command]
+pub fn custom_actions(app: AppHandle) -> AppResult<Vec<crate::sites::CustomAction>> {
+    Ok(crate::sites::CustomActions::new(&app.path().app_data_dir()?).all())
+}
+
+#[tauri::command]
+pub fn set_custom_actions(
+    app: AppHandle,
+    actions: Vec<crate::sites::CustomAction>,
+) -> AppResult<()> {
+    crate::sites::CustomActions::new(&app.path().app_data_dir()?).save(&actions)
+}
+
+#[tauri::command]
+pub async fn run_custom_action(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    id: String,
+) -> AppResult<JobStarted> {
+    let action = crate::sites::CustomActions::new(&app.path().app_data_dir()?)
+        .all()
+        .into_iter()
+        .find(|a| a.id == id)
+        .ok_or_else(|| AppError::InvalidSettings("That action has gone. Check Settings.".into()))?;
+    sandbox_allows(&app, &name, "changed")?;
+    let bin = ddev_binary(&state)?;
+    let (project, dir) = site_folder(&bin, &name).await?;
+    if !action.applies_to(&project.project_type) {
+        return Err(AppError::InvalidSettings(
+            "That action is for another kind of site.".into(),
+        ));
+    }
+    log::info!("{name}: custom action \"{}\"", action.label);
+    let steps = vec![
+        ddev::Step::new(&["start", "-y"]).in_dir(&dir),
+        ddev::Step::new(&["exec", &action.command]).in_dir(&dir),
+    ];
+    start_job(&app, bin, steps)
 }
 
 /// Upload the site's files to a server over SSH, after backing up the

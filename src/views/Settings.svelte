@@ -4,6 +4,7 @@
   import { api, errorMessage, type AppInfo, type GlobalSettings, type InstalledApp, type Kit, type Settings } from "../lib/api";
   import { applyCustomCss } from "../lib/theme";
   import SyncSettings from "../components/SyncSettings.svelte";
+  import CustomActionsSettings from "../components/CustomActionsSettings.svelte";
   import PacksSection from "../components/PacksSection.svelte";
   import { fixer } from "../lib/fixes.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -577,6 +578,10 @@
       {info.sandbox ? "On now." : "Off now."} Changes take effect after restarting Portside. On by default in development builds.
     </p>
   </section>
+
+  {#if settings.mode === "pro"}
+    <CustomActionsSettings />
+  {/if}
 
   <SyncSettings {onChange} />
 

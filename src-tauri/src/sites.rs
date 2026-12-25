@@ -920,6 +920,92 @@ pub fn valid_rename_snapshot(name: &str, old: &str) -> bool {
 
 /// Sites Portside created itself (so it may delete them), kept in its own
 /// data folder. Sites added from disk are never in here.
+/// A button the person made: one command, run inside a site's web
+/// container with `ddev exec`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomAction {
+    pub id: String,
+    pub label: String,
+    pub command: String,
+    /// Empty: every site. Otherwise a DDEV project type, e.g. "laravel".
+    #[serde(default)]
+    pub project_type: String,
+}
+
+impl CustomAction {
+    pub fn problem(&self) -> Option<&'static str> {
+        if self.label.trim().is_empty() || self.label.len() > 40 {
+            return Some("Give each action a short name.");
+        }
+        if self.command.trim().is_empty() || self.command.len() > 500 {
+            return Some("Give each action a command.");
+        }
+        if self.command.contains('\n') || self.command.contains('\r') {
+            return Some("Put each action's command on one line (join steps with &&).");
+        }
+        if self.id.is_empty()
+            || self.id.len() > 40
+            || !self
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        {
+            return Some("That action can't be saved. Remove it and add it again.");
+        }
+        if !self
+            .project_type
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+        {
+            return Some("Pick a site type from the list.");
+        }
+        None
+    }
+
+    pub fn applies_to(&self, project_type: &str) -> bool {
+        self.project_type.is_empty() || self.project_type.eq_ignore_ascii_case(project_type)
+    }
+}
+
+pub struct CustomActions {
+    path: PathBuf,
+}
+
+impl CustomActions {
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            path: data_dir.join("custom-actions.json"),
+        }
+    }
+
+    pub fn all(&self) -> Vec<CustomAction> {
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Vec<CustomAction>>(&t).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|a| a.problem().is_none())
+            .collect()
+    }
+
+    pub fn save(&self, actions: &[CustomAction]) -> AppResult<()> {
+        if actions.len() > 50 {
+            return Err(AppError::InvalidSettings(
+                "Keep it to 50 actions or fewer.".into(),
+            ));
+        }
+        if let Some(p) = actions.iter().find_map(|a| a.problem()) {
+            return Err(AppError::InvalidSettings(p.into()));
+        }
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&self.path, serde_json::to_string_pretty(actions)?)?;
+        Ok(())
+    }
+}
+
 /// What a new site was made from, kept until every setup step has worked,
 /// so a setup that stopped part way (Docker stopped, no network, the app
 /// closed) can be finished later. Never holds a password: that stays in
@@ -1299,6 +1385,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn custom_actions_are_checked() {
+        let d = tmp("actions");
+        let store = CustomActions::new(&d);
+        let ok = CustomAction {
+            id: "a1".into(),
+            label: "Build assets".into(),
+            command: "npm ci && npm run build".into(),
+            project_type: String::new(),
+        };
+        store.save(std::slice::from_ref(&ok)).unwrap();
+        assert_eq!(store.all(), vec![ok.clone()]);
+        let bad = CustomAction {
+            command: "a\nb".into(),
+            ..ok.clone()
+        };
+        assert!(store.save(&[bad]).is_err());
+        let typed = CustomAction {
+            project_type: "laravel".into(),
+            ..ok
+        };
+        assert!(typed.applies_to("Laravel") && !typed.applies_to("drupal11"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

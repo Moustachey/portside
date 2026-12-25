@@ -119,6 +119,9 @@ pub struct Server {
     pub port: u16,
     /// The folder on the server, e.g. /home/me/public_html.
     pub path: String,
+    /// The live site's address, for speed comparisons (optional).
+    #[serde(default)]
+    pub url: String,
 }
 
 fn plain(s: &str, extra: &[char]) -> bool {
@@ -155,6 +158,13 @@ impl Server {
             return Some(
                 "Use the full folder path on the server, for example /home/you/public_html.",
             );
+        }
+        if !self.url.is_empty()
+            && !(self.url.len() <= 300
+                && (self.url.starts_with("https://") || self.url.starts_with("http://"))
+                && !self.url.chars().any(|c| c.is_whitespace() || c == '\''))
+        {
+            return Some("Use the live site's full address, for example https://example.com.");
         }
         None
     }
@@ -198,6 +208,13 @@ impl Server {
         )
     }
 
+    /// Files on the server that are newer than this site's copies (a dry
+    /// run): an upload would replace changes made on the server.
+    pub fn rsync_newer_on_server(&self, skip: &[String]) -> String {
+        self.rsync_pull(true, skip)
+            .replacen("--itemize-changes", "--update --itemize-changes", 1)
+    }
+
     /// Run `remote` on the server (`remote` must not hold single quotes).
     pub fn ssh(&self, remote: &str) -> String {
         format!("{} {} '{remote}'", self.ssh_opts(), self.target())
@@ -235,6 +252,10 @@ pub struct FlightPlan {
     pub new_folders: usize,
     /// Up to 500 entries: ("new" | "changed" | "folder", path).
     pub items: Vec<(String, String)>,
+    /// For uploads: files changed on the server since this site's copy
+    /// (the upload would replace them).
+    #[serde(default)]
+    pub newer_on_server: Vec<String>,
 }
 
 pub fn parse_itemize(out: &str) -> FlightPlan {
@@ -341,6 +362,7 @@ mod tests {
             user: "me".into(),
             port: 22,
             path: "/home/me/public_html".into(),
+            url: String::new(),
         }
     }
 

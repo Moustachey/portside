@@ -312,6 +312,30 @@ export interface DockerOverview {
   volumes: DockerVolume[];
 }
 
+export interface ParityRow {
+  what: string;
+  local: string;
+  live: string;
+  same: boolean;
+  fix: "php" | "database" | "webserver" | null;
+  value: string | null;
+  note: string;
+}
+
+export interface Parity {
+  rows: ParityRow[];
+  missingHere: string[];
+  missingLive: string[];
+}
+
+export interface CustomAction {
+  id: string;
+  label: string;
+  command: string;
+  /** Empty: every site; else a DDEV project type. */
+  projectType: string;
+}
+
 export interface SyncStatus {
   folder: string | null;
   hasPassphrase: boolean;
@@ -395,6 +419,8 @@ export interface FlightPlan {
   changedFiles: number;
   newFolders: number;
   items: [string, string][];
+  /** Uploads: files changed on the server since this site's copy. */
+  newerOnServer: string[];
 }
 
 export interface Server {
@@ -403,6 +429,22 @@ export interface Server {
   user: string;
   port: number;
   path: string;
+  /** The live site's address (optional), for speed checks. */
+  url: string;
+}
+
+export interface SpeedRow {
+  path: string;
+  localMs: number | null;
+  liveMs: number | null;
+  localStatus: number | null;
+  liveStatus: number | null;
+  verdict: string;
+}
+
+export interface SpeedReport {
+  rows: SpeedRow[];
+  summary: string;
 }
 
 export interface FromFiles {
@@ -687,6 +729,13 @@ export const api = {
   serverSave: (name: string, server: Server) => invoke<Server[]>("server_save", { name, server }),
   serverRemove: (name: string, server: string) => invoke<Server[]>("server_remove", { name, server }),
   serverUpload: (name: string, server: string, preview: boolean) => invoke<JobStarted>("server_upload", { name, server, preview }),
+  speedCompare: (name: string, server: string, paths: string[]) => invoke<SpeedReport>("speed_compare", { name, server, paths }),
+  serverParity: (name: string, server: string) => invoke<Parity>("server_parity", { name, server }),
+  sitePassport: (name: string) => invoke<string>("site_passport", { name }),
+  saveSitePassport: (name: string, path: string) => invoke<void>("save_site_passport", { name, path }),
+  customActions: () => invoke<CustomAction[]>("custom_actions"),
+  setCustomActions: (actions: CustomAction[]) => invoke<void>("set_custom_actions", { actions }),
+  runCustomAction: (name: string, id: string) => invoke<JobStarted>("run_custom_action", { name, id }),
   serverPlan: (name: string, server: string, down: boolean) => invoke<FlightPlan>("server_plan", { name, server, down }),
   serverBackups: (name: string, server: string) => invoke<string[]>("server_backups", { name, server }),
   serverRollback: (name: string, server: string, stamp: string, confirm: string) =>

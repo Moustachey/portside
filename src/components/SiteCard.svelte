@@ -1,7 +1,7 @@
 <script lang="ts">
   import { copyText } from "../lib/clipboard";
-  import { open as pickFolder } from "@tauri-apps/plugin-dialog";
-  import { api, errorMessage, type Action, type Project, type SiteLogin, type SiteToolsView } from "../lib/api";
+  import { open as pickFolder, save as pickSave } from "@tauri-apps/plugin-dialog";
+  import { api, errorMessage, type Action, type Project, type CustomAction, type SiteLogin, type SiteToolsView } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
   import StatusBadge from "./StatusBadge.svelte";
   import CopyCommand from "./CopyCommand.svelte";
@@ -184,7 +184,7 @@
       database: () => (showDatabase = true),
       settings: () => (showSettings = true),
       addons: () => (showAddons = true),
-      tools: () => packTools && (showTools = true),
+      tools: () => hasTools && (showTools = true),
       git: () => (showGit = true),
       environments: () => (showEnvironments = true),
       share: () => (showShare = true),
@@ -205,6 +205,27 @@
       .then((t) => (packTools = t.tools.length || t.forms.length || t.actions.length || t.installs.length || t.licences.length ? t : null))
       .catch(() => (packTools = null));
   });
+  // The person's own actions (Settings), for this kind of site.
+  let custom = $state<CustomAction[]>([]);
+  $effect(() => {
+    const kind = (project.type ?? "").toLowerCase();
+    api
+      .customActions()
+      .then((all) => (custom = all.filter((a) => !a.projectType || a.projectType.toLowerCase() === kind)))
+      .catch(() => (custom = []));
+  });
+  const hasTools = $derived(!!packTools || custom.length > 0);
+  const emptyTools: SiteToolsView = { tools: [], forms: [], actions: [], installs: [], licences: [] };
+
+  async function savePassport() {
+    const path = await pickSave({ defaultPath: `${project.name}-passport.md`, filters: [{ name: "Markdown", extensions: ["md"] }] });
+    if (!path) return;
+    try {
+      await api.saveSitePassport(project.name, path);
+    } catch (e) {
+      onError(String(e));
+    }
+  }
   let menu = $state<HTMLDivElement>();
   let moreButton = $state<HTMLButtonElement>();
 
@@ -386,7 +407,7 @@
             <p class="group-title" id="{project.name}-m-set">Set up</p>
             <button role="menuitem" onclick={() => choose(() => (showSettings = true))} disabled={busy}>Site settings…</button>
             <button role="menuitem" onclick={() => choose(() => (showAddons = true))}>Add-ons…</button>
-            {#if packTools}
+            {#if hasTools}
               <button role="menuitem" onclick={() => choose(() => (showTools = true))}>Tools…</button>
             {/if}
             <button role="menuitem" onclick={() => choose(() => (showGit = true))}>Git…</button>
@@ -399,6 +420,7 @@
             <button role="menuitem" onclick={() => choose(() => (showDuplicate = true))} disabled={busy}>Copy site…</button>
             <button role="menuitem" onclick={() => choose(() => (showKit = true))} disabled={busy}>Save as Kit…</button>
             <button role="menuitem" onclick={() => choose(() => (showShare = true))}>Open on your phone…</button>
+            <button role="menuitem" onclick={() => choose(savePassport)}>Save site passport…</button>
           </div>
           <div class="group" role="group" aria-labelledby="{project.name}-m-site">
             <p class="group-title" id="{project.name}-m-site">This site</p>
@@ -426,10 +448,11 @@
       <m.default {project} onClose={() => (showTerminal = false)} />
     {/await}
   {/if}
-  {#if showTools && packTools}
+  {#if showTools && hasTools}
     <SiteToolsDialog
       {project}
-      view={packTools}
+      view={packTools ?? emptyTools}
+      {custom}
       canLogin={loginTypes.includes((project.type ?? "").toLowerCase())}
       onClose={() => (showTools = false)}
     />

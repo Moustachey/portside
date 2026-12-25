@@ -84,6 +84,12 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Settings sync between your computers through your own cloud folder, end-to-end encrypted
 - [x] Suggested .gitignore lines per site (core and Packs)
 - [x] Optional Docker page: containers and volumes, which site each belongs to, and safe actions
+- [x] Compare a site with its server (PHP, database, web server, PHP extensions) and match it in one click
+- [x] Before an upload, see files changed on the server since your copy
+- [x] Time the same pages here and live, with plain reasons for the difference
+- [x] Site passport: a one-page handover document for each site
+- [x] Your own actions: buttons for commands you run often
+- [x] "How your site works" map in Where's my stuff
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next

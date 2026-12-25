@@ -27,6 +27,7 @@ mod lima;
 mod logs;
 mod mail;
 mod packs;
+mod parity;
 mod paths;
 mod process;
 mod recommend;
@@ -35,6 +36,7 @@ mod scratch;
 mod settings;
 mod shell;
 mod sites;
+mod speed;
 mod sync;
 mod system;
 mod terminal;
@@ -199,6 +201,13 @@ pub fn run() {
             commands::server_remove,
             commands::server_upload,
             commands::server_plan,
+            commands::server_parity,
+            commands::speed_compare,
+            commands::site_passport,
+            commands::save_site_passport,
+            commands::custom_actions,
+            commands::set_custom_actions,
+            commands::run_custom_action,
             commands::server_backups,
             commands::server_rollback,
             commands::server_pull,

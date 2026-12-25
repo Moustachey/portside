@@ -75,6 +75,32 @@
   {:else if !details}
     <p class="muted">Looking…</p>
   {:else}
+    <figure class="map" aria-label="How your site works">
+      <ol>
+        <li>
+          <strong>Your browser</strong>
+          <span class="small muted">asks for {details.urls[0]?.replace(/^https?:\/\//, "") ?? "the site"}</span>
+        </li>
+        <li>
+          <strong>{details.webserver.startsWith("apache") ? "Apache" : "nginx"}</strong>
+          <span class="small muted">the web server, reads your files</span>
+        </li>
+        <li>
+          <strong>PHP {details.phpVersion}</strong>
+          <span class="small muted">runs your code</span>
+        </li>
+        {#if details.database}
+          <li>
+            <strong>{details.database}</strong>
+            <span class="small muted">stores the content</span>
+          </li>
+        {/if}
+      </ol>
+      <figcaption class="small muted">
+        Your files stay in your folder on this computer. The web server, PHP and the database run in Docker containers DDEV
+        makes for this site; the database's data lives in a Docker volume, so it survives when the site stops.
+      </figcaption>
+    </figure>
     <dl>
       <dt>Files</dt>
       <dd>
@@ -170,6 +196,39 @@
   h2 {
     font-size: var(--ps-font-size-lg);
     margin-bottom: var(--ps-space-3);
+  }
+  .map {
+    margin: 0 0 var(--ps-space-4);
+  }
+  .map ol {
+    list-style: none;
+    margin: 0 0 var(--ps-space-2);
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ps-space-2);
+    align-items: stretch;
+  }
+  .map li {
+    flex: 1 1 110px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--ps-space-2) var(--ps-space-3);
+    border: 1px solid var(--ps-border);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-surface-2);
+    position: relative;
+    overflow-wrap: anywhere;
+  }
+  .map li + li::before {
+    content: "→";
+    position: absolute;
+    left: calc(-1 * var(--ps-space-2) - 2px);
+    top: 50%;
+    transform: translate(-25%, -50%);
+    color: var(--ps-text-muted);
+    font-size: 12px;
   }
   dl {
     display: grid;

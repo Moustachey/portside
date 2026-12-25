@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { api, errorMessage, type FlightPlan, type Project, type Server } from "../lib/api";
+  import { api, errorMessage, type FlightPlan, type Parity, type ParityRow, type Project, type Server, type SpeedReport } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
 
   let { project, onClose }: { project: Project; onClose: () => void } = $props();
@@ -20,14 +20,41 @@
   // SSH servers the site's files can be uploaded to.
   let servers = $state<Server[]>([]);
   let adding = $state(false);
-  let form = $state<Server>({ name: "live", host: "", user: "", port: 22, path: "" });
+  let form = $state<Server>({ name: "live", host: "", user: "", port: 22, path: "", url: "" });
+  let editingServer = $state(false);
+
+  function editServer(srv: Server) {
+    form = { ...srv, url: srv.url ?? "" };
+    editingServer = true;
+    adding = true;
+  }
+
+  // Speed: the same pages here and live.
+  let speed = $state<{ server: string; paths: string; report: SpeedReport | null; checking: boolean } | null>(null);
+  async function runSpeed() {
+    if (!speed) return;
+    error = null;
+    speed.checking = true;
+    speed.report = null;
+    try {
+      const paths = speed.paths.split(/\s+/).filter(Boolean);
+      const report = await api.speedCompare(project.name, speed.server, paths);
+      if (speed) speed.report = report;
+    } catch (err) {
+      error = errorMessage(err);
+    } finally {
+      if (speed) speed.checking = false;
+    }
+  }
+  const ms = (v: number | null) => (v === null ? "No answer" : v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${v} ms`);
 
   async function saveServer(e: SubmitEvent) {
     e.preventDefault();
     error = null;
     try {
-      servers = await api.serverSave(project.name, { ...form, port: Number(form.port) || 22 });
+      servers = await api.serverSave(project.name, { ...form, port: Number(form.port) || 22, url: form.url.trim() });
       adding = false;
+      editingServer = false;
     } catch (err) {
       error = errorMessage(err);
     }
@@ -86,6 +113,37 @@
       jobs.add(await api.serverRollback(project.name, backupsFor.server, restoring, restoreTyped.trim()), `Restoring ${backupsFor.server} from its backup`, {
         project: project.name,
       });
+      dialog.close();
+    } catch (err) {
+      error = errorMessage(err);
+    }
+  }
+
+  // Parity check: how the site compares with a server.
+  let parity = $state<{ server: string; data: Parity | null } | null>(null);
+  async function compare(server: string) {
+    error = null;
+    parity = { server, data: null };
+    try {
+      const data = await api.serverParity(project.name, server);
+      if (parity) parity = { server, data };
+    } catch (err) {
+      error = errorMessage(err);
+      parity = null;
+    }
+  }
+  async function match(row: ParityRow) {
+    if (!row.fix || !row.value) return;
+    error = null;
+    try {
+      let job;
+      if (row.fix === "database") {
+        job = await api.setDatabaseVersion(project.name, row.value);
+      } else {
+        const cfg = await api.siteConfig(project.name);
+        job = await api.setSiteConfig(project.name, row.fix === "php" ? { ...cfg, php: row.value } : { ...cfg, webserver: row.value });
+      }
+      jobs.add(job, `Matching ${row.what.toLowerCase()} on ${project.name} to ${parity?.server}`, { project: project.name });
       dialog.close();
     } catch (err) {
       error = errorMessage(err);
@@ -195,6 +253,19 @@
               {#each flight.plan.items as [kind, path], i (i)}<li><span class="kind">{kind}</span> {path}</li>{/each}
             </ul>
           {/if}
+          {#if !flight.down && flight.plan.newerOnServer?.length}
+            <div class="drift" role="alert">
+              <strong>Changed on {flight.server} since your copy</strong>
+              <p class="small">
+                {flight.plan.newerOnServer.length}
+                {flight.plan.newerOnServer.length === 1 ? "file was" : "files were"} changed on the server after the copy here. Uploading replaces them with this
+                site's versions. Copy from the server first if you want to keep those changes.
+              </p>
+              <ul class="items mono">
+                {#each flight.plan.newerOnServer.slice(0, 50) as f (f)}<li>{f}</li>{/each}
+              </ul>
+            </div>
+          {/if}
           {#if flight.down}
             <label class="check"><input type="checkbox" bind:checked={pullFiles} /> Files</label>
             <label class="check"><input type="checkbox" bind:checked={pullDb} /> Database (a snapshot of this site's database is taken first)</label>
@@ -212,6 +283,82 @@
             </button>
           </div>
         {/if}
+      </div>
+    {:else if speed}
+      <div class="plan">
+        <strong>Speed: here and {speed.server}</strong>
+        <label class="field"
+          ><span>Pages to time (paths, separated by spaces, up to 5)</span><input
+            class="mono"
+            type="text"
+            bind:value={speed.paths}
+            spellcheck="false"
+            autocomplete="off"
+          /></label
+        >
+        {#if speed.report}
+          <table class="parity">
+            <thead><tr><th scope="col">Page</th><th scope="col">Here</th><th scope="col">{speed.server}</th><th scope="col"></th></tr></thead>
+            <tbody>
+              {#each speed.report.rows as r (r.path)}
+                <tr class={{ differ: r.verdict !== "About the same" }}>
+                  <th scope="row" class="mono">{r.path}</th>
+                  <td>{ms(r.localMs)}</td>
+                  <td>{ms(r.liveMs)}</td>
+                  <td class="small">{r.verdict}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          <p class="small">{speed.report.summary}</p>
+        {/if}
+        <p class="muted small">Each page is loaded three times on both, and the middle time is shown. Only pages are read; nothing changes.</p>
+        <div class="row end">
+          <button class="btn" onclick={() => (speed = null)}>Back</button>
+          <button class="btn btn-primary" disabled={speed.checking} onclick={runSpeed}>{speed.checking ? "Timing…" : "Time the pages"}</button>
+        </div>
+      </div>
+    {:else if parity}
+      <div class="plan">
+        <strong>This site compared with {parity.server}</strong>
+        {#if !parity.data}
+          <p class="muted">Reading the server's versions…</p>
+        {:else}
+          <table class="parity">
+            <thead><tr><th scope="col"></th><th scope="col">Here</th><th scope="col">{parity.server}</th><th scope="col"></th></tr></thead>
+            <tbody>
+              {#each parity.data.rows as r (r.what)}
+                <tr class={{ differ: !r.same }}>
+                  <th scope="row">{r.what}</th>
+                  <td>{r.local}</td>
+                  <td>{r.live}</td>
+                  <td>
+                    {#if r.fix}
+                      <button class="btn" disabled={busy} onclick={() => match(r)}>Match {parity.server}</button>
+                    {:else if r.same}
+                      <span class="muted small">Same</span>
+                    {/if}
+                  </td>
+                </tr>
+                {#if r.note}<tr><td></td><td colspan="3" class="muted small">{r.note}</td></tr>{/if}
+              {/each}
+            </tbody>
+          </table>
+          {#if parity.data.missingLive.length}
+            <p class="warn small">
+              PHP extensions here but not on {parity.server}: <span class="mono">{parity.data.missingLive.join(", ")}</span>. Code that uses them
+              works here and breaks there.
+            </p>
+          {/if}
+          {#if parity.data.missingHere.length}
+            <p class="muted small">
+              On {parity.server} but not here: <span class="mono">{parity.data.missingHere.join(", ")}</span>. DDEV can add most of these (Site settings or
+              an add-on).
+            </p>
+          {/if}
+          <p class="muted small">Matching changes this site only, then restarts it. A database change takes a snapshot first.</p>
+        {/if}
+        <div class="row end"><button class="btn" onclick={() => (parity = null)}>Back</button></div>
       </div>
     {:else if backupsFor}
       <div class="plan">
@@ -245,6 +392,11 @@
             <div class="row">
               <button class="btn" disabled={busy || !running} onclick={() => plan(srv.name, false)}>Upload…</button>
               <button class="btn" disabled={busy || !running} onclick={() => plan(srv.name, true)}>Copy from server…</button>
+              <button class="btn btn-ghost" disabled={!running} onclick={() => compare(srv.name)}>Compare…</button>
+              {#if srv.url}
+                <button class="btn btn-ghost" disabled={!running} onclick={() => (speed = { server: srv.name, paths: "/", report: null, checking: false })}>Speed…</button>
+              {/if}
+              <button class="btn btn-ghost" onclick={() => editServer(srv)}>Edit</button>
               <button class="btn btn-ghost" onclick={() => showBackups(srv.name)}>Backups</button>
               <button class="btn btn-ghost" onclick={() => removeServer(srv.name)}>Forget</button>
             </div>
@@ -254,13 +406,23 @@
       {#if !running && servers.length}<p class="muted small">Start the site to upload or copy.</p>{/if}
       {#if adding}
         <form onsubmit={saveServer} class="server-form">
-          <label class="field"><span>Name</span><input type="text" bind:value={form.name} placeholder="live" autocomplete="off" /></label>
+          <label class="field"><span>Name</span><input type="text" bind:value={form.name} placeholder="live" autocomplete="off" readonly={editingServer} /></label>
           <label class="field"><span>Server address</span><input class="mono" type="text" bind:value={form.host} placeholder="example.com" autocomplete="off" spellcheck="false" /></label>
           <label class="field"><span>SSH user</span><input class="mono" type="text" bind:value={form.user} autocomplete="off" spellcheck="false" /></label>
           <label class="field"><span>Port</span><input type="number" bind:value={form.port} min="1" max="65535" /></label>
           <label class="field wide"><span>Folder on the server</span><input class="mono" type="text" bind:value={form.path} placeholder="/home/you/public_html" autocomplete="off" spellcheck="false" /></label>
+          <label class="field wide"
+            ><span>Live site's address (optional, for speed checks)</span><input
+              class="mono"
+              type="text"
+              bind:value={form.url}
+              placeholder="https://example.com"
+              autocomplete="off"
+              spellcheck="false"
+            /></label
+          >
           <div class="row end wide">
-            <button type="button" class="btn" onclick={() => (adding = false)}>Cancel</button>
+            <button type="button" class="btn" onclick={() => ((adding = false), (editingServer = false))}>Cancel</button>
             <button type="submit" class="btn btn-primary">Save server</button>
           </div>
         </form>
@@ -324,6 +486,34 @@
   }
   .end {
     justify-content: flex-end;
+  }
+  .drift {
+    margin: var(--ps-space-2) 0;
+    padding: var(--ps-space-2) var(--ps-space-3);
+    border-radius: var(--ps-radius-sm);
+    background: var(--ps-warning-bg);
+  }
+  .parity {
+    width: 100%;
+    border-collapse: collapse;
+    margin: var(--ps-space-2) 0;
+    font-size: var(--ps-font-size-sm);
+  }
+  .parity th,
+  .parity td {
+    text-align: left;
+    padding: 6px 8px 6px 0;
+    vertical-align: middle;
+  }
+  .parity thead th {
+    color: var(--ps-text-muted);
+    font-weight: 500;
+  }
+  .parity tr.differ td:nth-child(3) {
+    font-weight: 600;
+  }
+  .parity tr.differ {
+    background: var(--ps-warning-bg);
   }
   h3 {
     font-size: var(--ps-font-size-md, 1rem);
