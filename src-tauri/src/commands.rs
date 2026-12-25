@@ -4252,6 +4252,31 @@ pub async fn site_passport(
     if !addons.is_empty() {
         md.push_str(&format!("- DDEV add-ons: {}\n", addons.join(", ")));
     }
+    // Lists Packs mark for the passport, such as installed extensions.
+    if project.status.to_lowercase().starts_with("running") {
+        if let Ok((tools, _)) = tools_for(&app, &state, &project.project_type) {
+            for t in tools.into_iter().filter(|t| t.passport) {
+                let Ok(out) = run_in_site(&bin, &dir, &t.list, 90).await else {
+                    continue;
+                };
+                let start = out.find('[').unwrap_or(0);
+                let Ok(rows) = serde_json::from_str::<Vec<serde_json::Value>>(out[start..].trim())
+                else {
+                    continue;
+                };
+                md.push_str(&crate::parity::markdown_table(
+                    &t.label,
+                    &t.columns
+                        .iter()
+                        .map(|c| (c.field.clone(), c.label.clone()))
+                        .collect::<Vec<_>>(),
+                    &rows,
+                ));
+            }
+        }
+    } else {
+        md.push_str("\n(Start the site before saving the passport to include lists such as installed extensions.)\n");
+    }
     md.push_str("\n## Addresses\n\n");
     md.push_str(&format!("- {}\n", project.primary_url));
     for h in &cfg.fqdns {

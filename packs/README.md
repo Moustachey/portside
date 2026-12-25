@@ -128,6 +128,9 @@ text box whose value fills `{input}`.
 }
 ```
 
+Add `"passport": true` to a list to include it (as a table of its columns) in the site passport a person can save
+from More. Don't mark lists of people, such as users.
+
 ### Site forms
 
 `siteForms` adds a form tab under Tools. Each input's value fills `{<input id>}` in `preview` (a dry run whose

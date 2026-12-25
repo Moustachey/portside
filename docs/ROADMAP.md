@@ -90,6 +90,8 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] Site passport: a one-page handover document for each site
 - [x] Your own actions: buttons for commands you run often
 - [x] "How your site works" map in Where's my stuff
+- [x] Pause sites nobody has used for a while (off by default)
+- [x] Site passports include lists Packs mark, such as installed extensions
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next

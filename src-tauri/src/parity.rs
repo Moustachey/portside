@@ -240,8 +240,65 @@ pub fn compare(
     }
 }
 
+/// A Markdown section with a table of `columns` (field, label) from rows.
+pub fn markdown_table(
+    title: &str,
+    columns: &[(String, String)],
+    rows: &[serde_json::Value],
+) -> String {
+    let cell = |v: Option<&serde_json::Value>| -> String {
+        let t = match v {
+            Some(serde_json::Value::String(s)) => s.clone(),
+            Some(serde_json::Value::Null) | None => String::new(),
+            Some(other) => other.to_string(),
+        };
+        t.replace('|', "\\|").replace(['\n', '\r'], " ")
+    };
+    let mut md = format!("\n## {title}\n\n");
+    if rows.is_empty() {
+        md.push_str("None.\n");
+        return md;
+    }
+    md.push_str(&format!(
+        "| {} |\n",
+        columns
+            .iter()
+            .map(|c| c.1.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    ));
+    md.push_str(&format!("|{}\n", " --- |".repeat(columns.len())));
+    for r in rows.iter().take(300) {
+        md.push_str(&format!(
+            "| {} |\n",
+            columns
+                .iter()
+                .map(|(f, _)| cell(r.get(f)))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        ));
+    }
+    md
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn markdown_tables() {
+        let rows = vec![serde_json::json!({"name": "a|b", "version": "1.0", "extra": 1})];
+        let t = super::markdown_table(
+            "Plugins",
+            &[
+                ("name".into(), "Name".into()),
+                ("version".into(), "Version".into()),
+            ],
+            &rows,
+        );
+        assert!(t.contains("| Name | Version |"));
+        assert!(t.contains("| a\\|b | 1.0 |"));
+        assert!(super::markdown_table("X", &[], &[]).contains("None."));
+    }
+
     use super::*;
 
     #[test]

@@ -614,6 +614,9 @@ pub struct SiteToolDef {
     pub actions: Vec<ToolAction>,
     #[serde(default)]
     pub add: Option<ToolAdd>,
+    /// Include this list in the site passport (never lists of people).
+    #[serde(default)]
+    pub passport: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]

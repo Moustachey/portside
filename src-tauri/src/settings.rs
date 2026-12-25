@@ -108,6 +108,9 @@ pub struct Settings {
     pub sync_folder: Option<String>,
     /// Show the Docker page (containers and volumes) in the sidebar.
     pub show_docker: bool,
+    /// Pause running sites with no web traffic for this many minutes
+    /// (0 = never; 15 to 480).
+    pub pause_idle_minutes: u32,
 }
 
 /// Accent colours Portside ships (see tokens.css).
@@ -145,6 +148,7 @@ impl Default for Settings {
             auto_backup_keep: 4,
             sync_folder: None,
             show_docker: false,
+            pause_idle_minutes: 0,
         }
     }
 }
@@ -155,6 +159,11 @@ impl Settings {
         if !self.show_tray_icon && !self.show_in_taskbar {
             return Err(AppError::InvalidSettings(
                 "Portside needs to be visible somewhere: keep either the menu bar/tray icon or the Dock/taskbar icon switched on.".into(),
+            ));
+        }
+        if self.pause_idle_minutes != 0 && !(15..=480).contains(&self.pause_idle_minutes) {
+            return Err(AppError::InvalidSettings(
+                "Pause idle sites after 15 minutes to 8 hours, or never.".into(),
             ));
         }
         if !ACCENTS.contains(&self.accent.as_str()) {

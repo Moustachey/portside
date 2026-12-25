@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "wordpress",
   "name": "WordPress Pack",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Adds a one-click WordPress starter (downloaded and installed, with an admin login Portside remembers) and an Admin button that logs you in with one click.",
   "author": "Portside",
   "homepage": "https://github.com/Moustachey/portside/tree/main/packs/wordpress",
@@ -310,7 +310,8 @@
             "{input}",
             "--activate"
           ]
-        }
+        },
+        "passport": true
       },
       {
         "id": "themes",
@@ -395,7 +396,8 @@
             "install",
             "{input}"
           ]
-        }
+        },
+        "passport": true
       },
       {
         "id": "users",

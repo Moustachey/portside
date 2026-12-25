@@ -50,6 +50,8 @@ export interface Settings {
   syncFolder: string | null;
   /** Show the Docker page in the sidebar. */
   showDocker: boolean;
+  /** Pause running sites with no web traffic for this many minutes (0 = never). */
+  pauseIdleMinutes: number;
 }
 
 export interface DiskUse {

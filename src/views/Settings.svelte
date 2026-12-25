@@ -312,6 +312,25 @@
   </section>
 
   <section class="card pad">
+    <h2>Idle sites</h2>
+    <label class="field">
+      <span class="muted">Pause a running site nobody has used for</span>
+      <select value={String(settings.pauseIdleMinutes ?? 0)} onchange={(e) => update({ pauseIdleMinutes: Number(e.currentTarget.value) })}>
+        <option value="0">Never pause</option>
+        <option value="15">15 minutes</option>
+        <option value="30">30 minutes</option>
+        <option value="60">1 hour</option>
+        <option value="120">2 hours</option>
+        <option value="240">4 hours</option>
+      </select>
+    </label>
+    <p class="hint muted">
+      A paused site frees memory and CPU, and keeps its files, database and settings exactly as they were. Press Start to use it
+      again (a few seconds). "Used" means anything opening its pages, including a browser tab left open that keeps loading.
+    </p>
+  </section>
+
+  <section class="card pad">
     <h2>Snapshots</h2>
     <label class="field">
       <span class="muted">Automatic snapshots to keep per site</span>

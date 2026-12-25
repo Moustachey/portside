@@ -20,6 +20,7 @@ mod error;
 mod git;
 mod hosts;
 mod https;
+mod idle;
 mod installer;
 mod kits;
 mod library;
@@ -117,6 +118,8 @@ pub fn run() {
             scratch::start(handle.clone());
             // Settings sync through the person's own cloud folder (off by default).
             sync::start(handle.clone());
+            // Pause sites nobody has used for a while (off by default).
+            idle::start(handle.clone());
             // Admin logins saved by older versions move into the keychain.
             if let Ok(dir) = handle.path().app_data_dir() {
                 sites::Logins::new(&dir).migrate();

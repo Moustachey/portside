@@ -300,6 +300,7 @@
           window.dispatchEvent(new Event("portside:synced"));
         }),
       );
+      unlisten.push(await listen<string>("sites://paused", () => refresh()));
       unlisten.push(await listen<string>("tray://action", (e) => globalAction(e.payload as Action)));
       unlisten.push(await listen<{ action: string; name: string }>("tray://site", (e) => traySite(e.payload.action, e.payload.name)));
       await refresh();
