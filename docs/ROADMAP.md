@@ -92,6 +92,8 @@ Plans change as we learn, so treat this as a direction, not a promise.
 - [x] "How your site works" map in Where's my stuff
 - [x] Pause sites nobody has used for a while (off by default)
 - [x] Site passports include lists Packs mark, such as installed extensions
+- [x] Open a site at phone, tablet and laptop sizes side by side
+- [x] Find a setting by typing, and plain-English meanings for words like container, volume and snapshot
 - [ ] Signed installers for macOS, Windows and Linux
 
 ## Next

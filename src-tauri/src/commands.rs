@@ -4143,6 +4143,61 @@ pub async fn server_parity(
     ))
 }
 
+/// The window size for a responsive preview.
+pub fn preview_size(size: &str) -> Option<(f64, f64, &'static str)> {
+    match size {
+        "phone" => Some((390.0, 844.0, "phone")),
+        "tablet" => Some((820.0, 1180.0, "tablet")),
+        "laptop" => Some((1280.0, 800.0, "laptop")),
+        _ => None,
+    }
+}
+
+/// Open the site in a plain window at a phone, tablet or laptop size, to
+/// check how it responds. The window shows the site only: it has no access
+/// to Portside.
+#[tauri::command]
+pub async fn open_preview(
+    app: AppHandle,
+    state: State<'_, SettingsState>,
+    name: String,
+    size: String,
+) -> AppResult<()> {
+    let (w, h, label) = preview_size(&size)
+        .ok_or_else(|| AppError::InvalidSettings("Pick phone, tablet or laptop.".into()))?;
+    let bin = ddev_binary(&state)?;
+    let (project, _) = site_folder(&bin, &name).await?;
+    if !project.status.to_lowercase().starts_with("running") {
+        return Err(AppError::Fix("Start the site first.".into()));
+    }
+    let url: tauri::Url = project
+        .primary_url
+        .parse()
+        .map_err(|_| AppError::Fix("This site has no address to open.".into()))?;
+    let win_label: String = format!("preview-{name}-{label}")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if let Some(win) = app.get_webview_window(&win_label) {
+        let _ = win.navigate(url);
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    tauri::WebviewWindowBuilder::new(&app, &win_label, tauri::WebviewUrl::External(url))
+        .title(format!("{name}: {label} ({w:.0} px wide)"))
+        .inner_size(w, h)
+        .resizable(true)
+        .build()
+        .map_err(|e| AppError::Fix(format!("Portside couldn't open the preview window: {e}")))?;
+    Ok(())
+}
+
 /// Time the same pages here and on the live site.
 #[tauri::command]
 pub async fn speed_compare(
@@ -4177,6 +4232,15 @@ fn plain_remote(url: &str) -> String {
     match authority.rsplit_once('@') {
         Some((_, host)) => format!("{scheme}://{host}/{path}"),
         None => url.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    #[test]
+    fn preview_sizes_are_fixed() {
+        assert_eq!(super::preview_size("phone").map(|p| p.0), Some(390.0));
+        assert!(super::preview_size("tv").is_none());
     }
 }
 

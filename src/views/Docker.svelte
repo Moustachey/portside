@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api, errorMessage, type DockerContainer, type DockerOverview, type DockerVolume } from "../lib/api";
   import { copyText } from "../lib/clipboard";
+  import Term from "../components/Term.svelte";
 
   let { sandbox = false }: { sandbox?: boolean } = $props();
 
@@ -115,7 +116,7 @@
   {:else if data}
     <section>
       <div class="section-head">
-        <h2>Containers <span class="muted">({data.containers.length})</span></h2>
+        <h2><Term word="container">Containers</Term> <span class="muted">({data.containers.length})</span></h2>
         <label class="check small"><input type="checkbox" bind:checked={showOther} /> Show containers not from DDEV</label>
       </div>
       {#if groups.length === 0}
@@ -150,7 +151,7 @@
     </section>
 
     <section>
-      <h2>Volumes <span class="muted">({data.volumes.length})</span></h2>
+      <h2><Term word="volume">Volumes</Term> <span class="muted">({data.volumes.length})</span></h2>
       {#if data.volumes.length === 0}
         <p class="muted">No volumes.</p>
       {:else}

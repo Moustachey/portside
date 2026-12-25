@@ -4,6 +4,7 @@
   import { api, errorMessage, type AppInfo, type GlobalSettings, type InstalledApp, type Kit, type Settings } from "../lib/api";
   import { applyCustomCss } from "../lib/theme";
   import SyncSettings from "../components/SyncSettings.svelte";
+  import Term from "../components/Term.svelte";
   import CustomActionsSettings from "../components/CustomActionsSettings.svelte";
   import PacksSection from "../components/PacksSection.svelte";
   import { fixer } from "../lib/fixes.svelte";
@@ -195,10 +196,35 @@
       confirmRemove = false;
     }
   }
+
+  // Settings search: hide sections that don't mention what was typed.
+  let query = $state("");
+  let view = $state<HTMLDivElement>();
+  let noMatch = $state(false);
+  $effect(() => {
+    const q = query.trim().toLowerCase();
+    if (!view) return;
+    // Re-run when sections appear or change (mode switch, settings load).
+    void settings;
+    queueMicrotask(() => {
+      if (!view) return;
+      let shown = 0;
+      for (const s of view.querySelectorAll<HTMLElement>(":scope > section")) {
+        const hit = !q || (s.textContent ?? "").toLowerCase().includes(q);
+        s.style.display = hit ? "" : "none";
+        if (hit) shown++;
+      }
+      noMatch = !!q && shown === 0;
+    });
+  });
 </script>
 
-<div class="view">
-  <h1>Settings</h1>
+<div class="view" bind:this={view}>
+  <div class="head">
+    <h1>Settings</h1>
+    <input class="search" type="search" bind:value={query} placeholder="Find a setting" aria-label="Find a setting" />
+  </div>
+  {#if noMatch}<p class="muted">No settings mention "{query}".</p>{/if}
 
   {#if message}
     <p class="message {message.kind}" role={message.kind === "error" ? "alert" : "status"}>{message.text}</p>
@@ -333,7 +359,7 @@
   <section class="card pad">
     <h2>Snapshots</h2>
     <label class="field">
-      <span class="muted">Automatic snapshots to keep per site</span>
+      <span class="muted">Automatic <Term word="snapshot">snapshots</Term> to keep per site</span>
       <select
         value={String(settings.keepAutoSnapshots ?? 0)}
         onchange={(e) => update({ keepAutoSnapshots: Number(e.currentTarget.value) })}
@@ -618,6 +644,16 @@
 </div>
 
 <style>
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ps-space-3);
+    flex-wrap: wrap;
+  }
+  .search {
+    width: min(280px, 100%);
+  }
   .view {
     display: flex;
     flex-direction: column;

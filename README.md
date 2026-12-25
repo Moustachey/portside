@@ -41,6 +41,7 @@ An elegant, cross-platform desktop app for [DDEV](https://ddev.com), fast, small
 - Before an upload, see which files changed on the server since your copy.
 - A site passport (a one-page handover document) and your own action buttons.
 - Optionally pause sites nobody has used for a while, to free memory and CPU.
+- Preview a site at phone, tablet and laptop sizes; search Settings; hover a word like "volume" for its meaning.
 - Automatic updates from GitHub Releases.
 
 Portside can install or repair DDEV for you (no password or terminal). On Windows it can also run Docker for you in its own small Linux system, and on macOS (experimental) in its own small virtual machine, so no Docker app is needed. For now a Docker provider needs to be installed already; first-run setup will handle that too.

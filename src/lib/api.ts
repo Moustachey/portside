@@ -732,6 +732,7 @@ export const api = {
   serverRemove: (name: string, server: string) => invoke<Server[]>("server_remove", { name, server }),
   serverUpload: (name: string, server: string, preview: boolean) => invoke<JobStarted>("server_upload", { name, server, preview }),
   speedCompare: (name: string, server: string, paths: string[]) => invoke<SpeedReport>("speed_compare", { name, server, paths }),
+  openPreview: (name: string, size: "phone" | "tablet" | "laptop") => invoke<void>("open_preview", { name, size }),
   serverParity: (name: string, server: string) => invoke<Parity>("server_parity", { name, server }),
   sitePassport: (name: string) => invoke<string>("site_passport", { name }),
   saveSitePassport: (name: string, path: string) => invoke<void>("save_site_passport", { name, path }),

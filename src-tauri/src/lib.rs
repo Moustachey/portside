@@ -205,6 +205,7 @@ pub fn run() {
             commands::server_upload,
             commands::server_plan,
             commands::server_parity,
+            commands::open_preview,
             commands::speed_compare,
             commands::site_passport,
             commands::save_site_passport,

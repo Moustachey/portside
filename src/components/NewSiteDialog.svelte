@@ -4,6 +4,7 @@
   import { api, errorMessage, type ImportSource, type Kit, type SiteLogin, type SiteTemplate, type StarterInfo } from "../lib/api";
   import { jobs } from "../lib/jobs.svelte";
   import { fixer } from "../lib/fixes.svelte";
+  import Term from "./Term.svelte";
 
   let {
     onClose,
@@ -352,7 +353,7 @@
           </select>
         </label>
         <label class="field wide">
-          <span>Web folder</span>
+          <span><Term word="docroot">Web folder</Term></span>
           <select bind:value={customSetup.docroot}>
             {#each ["", "public", "web", "docroot", "public_html", "pub", "html"] as v (v)}
               <option value={v}>{v === "" ? "The site folder itself" : v}</option>

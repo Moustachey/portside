@@ -217,6 +217,14 @@
   const hasTools = $derived(!!packTools || custom.length > 0);
   const emptyTools: SiteToolsView = { tools: [], forms: [], actions: [], installs: [], licences: [] };
 
+  async function previewSizes() {
+    try {
+      for (const size of ["laptop", "tablet", "phone"] as const) await api.openPreview(project.name, size);
+    } catch (e) {
+      onError(errorMessage(e));
+    }
+  }
+
   async function savePassport() {
     const path = await pickSave({ defaultPath: `${project.name}-passport.md`, filters: [{ name: "Markdown", extensions: ["md"] }] });
     if (!path) return;
@@ -401,6 +409,7 @@
             <button role="menuitem" onclick={() => choose(() => (showDatabase = true))}>Database…</button>
             <button role="menuitem" onclick={() => choose(() => (showLogs = true))} disabled={!running}>Logs…</button>
             <button role="menuitem" onclick={() => choose(() => (showTerminal = true))} disabled={!running}>Terminal…</button>
+            <button role="menuitem" onclick={() => choose(previewSizes)} disabled={!running}>Phone, tablet and laptop sizes</button>
             <button role="menuitem" onclick={() => choose(() => (showDetails = true))}>Where's my stuff?</button>
           </div>
           <div class="group" role="group" aria-labelledby="{project.name}-m-set">

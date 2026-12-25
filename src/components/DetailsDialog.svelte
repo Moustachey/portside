@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api, errorMessage, type InstalledApp, type Project, type SiteDetails } from "../lib/api";
   import { copyText } from "../lib/clipboard";
+  import Term from "./Term.svelte";
 
   let { project, onClose, onError }: { project: Project; onClose: () => void; onError: (msg: string) => void } =
     $props();
@@ -97,8 +98,8 @@
         {/if}
       </ol>
       <figcaption class="small muted">
-        Your files stay in your folder on this computer. The web server, PHP and the database run in Docker containers DDEV
-        makes for this site; the database's data lives in a Docker volume, so it survives when the site stops.
+        Your files stay in your folder on this computer. The web server, PHP and the database run in Docker <Term word="container">containers</Term> <Term word="ddev">DDEV</Term>
+        makes for this site; the database's data lives in a Docker <Term word="volume">volume</Term>, so it survives when the site stops.
       </figcaption>
     </figure>
     <dl>
